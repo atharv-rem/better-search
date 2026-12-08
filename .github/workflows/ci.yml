@@ -17,6 +17,10 @@ on:
       - "launch-video/**"
       - "**/*.md"
 
+# CI only reads the code to build it: the token it gets can't change the repo.
+permissions:
+  contents: read
+
 # A new push to a pull request cancels the run still going for the old one.
 # Runs on main always finish, since main's runs are the ones that save caches.
 concurrency:
