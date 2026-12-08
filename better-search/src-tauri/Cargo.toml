@@ -38,6 +38,7 @@ base64 = "0.23"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # The "=" calculator in the search box.
 fend-core = "1.5.9"
+tauri-plugin-drag = "2.1.1"
 
 
 # Unoptimized, encoding a preview thumbnail takes several times longer, which

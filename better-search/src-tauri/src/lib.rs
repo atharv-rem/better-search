@@ -1638,6 +1638,8 @@ pub fn run() {
         )
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        // Dragging a result out of the search onto another app (search-results.tsx).
+        .plugin(tauri_plugin_drag::init())
         .invoke_handler(tauri::generate_handler![
             resize_window,
             hide_window,
