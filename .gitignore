@@ -1,1 +1,9 @@
 docs/instagram/
+
+# Blog drafts
+docs/blog/
+
+# Local agent skills
+.claude/skills/
+
+ICONS.md

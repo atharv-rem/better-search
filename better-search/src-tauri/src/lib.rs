@@ -156,6 +156,15 @@ fn start_watcher(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         while let Some(event) = rx.recv().await {
             match event {
+                // stdout carries the image files it saw added or changed,
+                // one "image\t<path>" line each (apply.go reportImages);
+                // its log goes to stderr.
+                CommandEvent::Stdout(line) if line.starts_with(b"image\t") => {
+                    let path = String::from_utf8_lossy(&line[6..]).trim_end().to_string();
+                    if !path.is_empty() {
+                        images::image_changed(&app, path);
+                    }
+                }
                 CommandEvent::Stdout(line) | CommandEvent::Stderr(line) => logs::relay("watcher", &line),
                 CommandEvent::Terminated(status) => {
                     let state = app.state::<Watcher>();

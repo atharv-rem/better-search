@@ -32,11 +32,19 @@ import (
 )
 
 const (
-	bufferSize = 256 << 10 // bytes Windows can queue between reads, per drive
+	// Bytes of events Windows can hold for a drive while we're not reading:
+	// past this they're dropped (recover.go then finds them). Each read is
+	// handed to another goroutine to go through, so the next is asked for at
+	// once.
+	bufferSize = 1 << 20
 	settleTime = 2 * time.Second
 	retryTime  = 15 * time.Second
 	idleTime   = 30 * time.Second // after the last batch, before closing the index and trimming memory
-	maxDirty   = 200_000 // more than this and we give up tracking paths and mark the index stale
+	// After events were lost, this long without losing more before the drive
+	// is checked again (recover): a build or an unzip that overflows once
+	// usually overflows many times, and one check after it is enough.
+	recheckTime = 30 * time.Second
+	maxDirty    = 200_000 // more than this and we give up tracking paths, as if events were lost
 
 	notifyMask = windows.FILE_NOTIFY_CHANGE_FILE_NAME |
 		windows.FILE_NOTIFY_CHANGE_DIR_NAME |
@@ -54,10 +62,19 @@ type watcher struct {
 	ix         atomic.Pointer[indexer.Indexer]
 	settingsAt time.Time
 
-	mu       sync.Mutex
-	dirty    map[string]struct{}
-	overflow bool // events were lost, or too many to keep track of
-	pending  bool // a flush is scheduled
+	mu      sync.Mutex
+	dirty   map[string]struct{}
+	missed  map[string]bool        // drives that lost events (or had too many to keep track of)
+	marks   map[string]mark        // bookmarks to save once the batch they go with is in (recover.go)
+	drives  map[string]*driveState // the drives being watched
+	pending bool                   // a flush is scheduled
+
+	// Drives to check again once events stop being lost, and the timer that
+	// will (recheck). Under mu.
+	recheckDrives map[string]bool
+	recheckTimer  *time.Timer
+	// drive -> *sync.Mutex: one recovery at a time per drive.
+	catching sync.Map
 
 	// Held while a batch is applied, and for db and idle.
 	procMu sync.Mutex
@@ -88,6 +105,9 @@ func Run(dbPath, settingsPath string) int {
 		settingsPath: settingsPath,
 		ownDir:       strings.ToLower(filepath.Dir(dbPath)),
 		dirty:        map[string]struct{}{},
+		missed:       map[string]bool{},
+		marks:        map[string]mark{},
+		drives:       map[string]*driveState{},
 	}
 	w.refreshRules()
 
@@ -138,7 +158,8 @@ func (w *watcher) watchDrive(drive string) {
 			// Once per run: look for what changed while we weren't running.
 			// Changes from here on come in as events.
 			first = false
-			go w.catchUp(drive)
+			w.track(drive)
+			go w.recover(drive, false)
 		}
 		w.readChanges(drive, volume)
 		time.Sleep(retryTime)
@@ -171,66 +192,122 @@ func (w *watcher) readChanges(drive string, volume int64) {
 	defer windows.CloseHandle(h)
 	log.Printf("Watching %s", drive)
 
+	// Windows holds events only while a read is waiting or until its buffer
+	// fills: going through them happens on another goroutine, so the next
+	// read is asked for straight away.
+	reads := make(chan []byte, 16)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for b := range reads {
+			w.refreshRules()
+			w.parse(drive, b)
+		}
+	}()
+	defer func() {
+		close(reads)
+		<-done
+	}()
+
 	buf := make([]byte, bufferSize)
 	for {
 		var n uint32
 		err := windows.ReadDirectoryChanges(h, &buf[0], uint32(len(buf)), true, notifyMask, &n, nil, 0)
 		if errors.Is(err, windows.ERROR_NOTIFY_ENUM_DIR) || (err == nil && n == 0) {
 			log.Printf("WARN: Watch %s: too many changes at once, some were missed", drive)
-			w.markOverflow()
+			w.markOverflow(drive)
 			continue
 		}
 		if err != nil {
 			log.Printf("ERROR: Watch %s: %v", drive, err)
 			return
 		}
-		w.refreshRules()
+		reads <- append([]byte(nil), buf[:n]...)
+	}
+}
 
-		for off := uint32(0); ; {
-			rec := buf[off:n]
-			if len(rec) < 12 {
-				break
-			}
-			next := binary.LittleEndian.Uint32(rec[0:])
-			nameLen := binary.LittleEndian.Uint32(rec[8:]) / 2
-			if 12+nameLen*2 <= uint32(len(rec)) {
-				u := unsafe.Slice((*uint16)(unsafe.Pointer(&rec[12])), nameLen)
-				w.add(drive + `\` + string(utf16.Decode(u)))
-			}
-			if next == 0 {
-				break
-			}
-			off += next
+// parse marks the paths in one read's FILE_NOTIFY_INFORMATION records dirty.
+func (w *watcher) parse(drive string, buf []byte) {
+	for off := 0; ; {
+		rec := buf[off:]
+		if len(rec) < 12 {
+			return
 		}
+		next := int(binary.LittleEndian.Uint32(rec[0:]))
+		nameLen := int(binary.LittleEndian.Uint32(rec[8:]) / 2)
+		if 12+nameLen*2 <= len(rec) {
+			u := unsafe.Slice((*uint16)(unsafe.Pointer(&rec[12])), nameLen)
+			w.add(drive + `\` + string(utf16.Decode(u)))
+		}
+		if next == 0 {
+			return
+		}
+		off += next
 	}
 }
 
 // add marks a path dirty, unless it's somewhere the index never looks.
 func (w *watcher) add(path string) {
-	if strings.HasPrefix(strings.ToLower(path), w.ownDir) {
+	if !w.wanted(path) {
 		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.addLocked(path)
+}
+
+// wanted is false for a path somewhere the index never looks.
+func (w *watcher) wanted(path string) bool {
+	if strings.HasPrefix(strings.ToLower(path), w.ownDir) {
+		return false
 	}
 	// Only the folders above it: whether the path itself is left out depends
 	// on whether it's a folder, which is checked once it's looked at.
-	if w.ix.Load().Excluded(filepath.Dir(path), true) {
-		return
-	}
+	return !w.ix.Load().Excluded(filepath.Dir(path), true)
+}
 
-	w.mu.Lock()
-	defer w.mu.Unlock()
+// addLocked must be called with mu held.
+func (w *watcher) addLocked(path string) {
 	if len(w.dirty) >= maxDirty {
-		w.overflow = true
+		w.lostOn(strings.ToUpper(filepath.VolumeName(path)))
 		return
 	}
 	w.dirty[path] = struct{}{}
 	w.schedule(settleTime)
 }
 
-func (w *watcher) markOverflow() {
+func (w *watcher) markOverflow(drive string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.overflow = true
+	w.lostOn(drive)
 	w.schedule(settleTime)
+}
+
+// recheckLater has drives recovered once no events have been lost on any
+// drive for recheckTime. Must be called with mu held.
+func (w *watcher) recheckLater(drives map[string]bool) {
+	if w.recheckDrives == nil {
+		w.recheckDrives = map[string]bool{}
+	}
+	for d := range drives {
+		w.recheckDrives[d] = true
+	}
+	if w.recheckTimer == nil {
+		w.recheckTimer = time.AfterFunc(recheckTime, w.recheck)
+	} else {
+		w.recheckTimer.Reset(recheckTime)
+	}
+}
+
+func (w *watcher) recheck() {
+	w.mu.Lock()
+	drives := w.recheckDrives
+	w.recheckDrives = nil
+	w.mu.Unlock()
+	for d := range drives {
+		log.Printf("Checking %s for changes missed while it was busy", d)
+		go w.recover(d, true)
+	}
 }
 
 // schedule must be called with mu held.
@@ -246,11 +323,28 @@ func (w *watcher) flush() {
 	w.procMu.Lock()
 	defer w.procMu.Unlock()
 
+	// Where each journal stands, before the batch is taken: by the end of
+	// the next batch, every change before it has had its event go through.
+	now := map[string]mark{}
+	w.mu.Lock()
+	drives := make(map[string]*driveState, len(w.drives))
+	for d, ds := range w.drives {
+		drives[d] = ds
+	}
+	w.mu.Unlock()
+	for d, ds := range drives {
+		if m, ok := ds.sample(); ok {
+			now[d] = m
+		}
+	}
+
 	w.mu.Lock()
 	paths := w.dirty
-	overflow := w.overflow
+	missed := w.missed
+	marks := w.marks
 	w.dirty = map[string]struct{}{}
-	w.overflow = false
+	w.missed = map[string]bool{}
+	w.marks = map[string]mark{}
 	w.pending = false
 	w.mu.Unlock()
 
@@ -260,7 +354,14 @@ func (w *watcher) flush() {
 		for p := range paths {
 			w.dirty[p] = struct{}{}
 		}
-		w.overflow = w.overflow || overflow
+		for d := range missed {
+			w.missed[d] = true
+		}
+		for d, m := range marks {
+			if _, newer := w.marks[d]; !newer {
+				w.marks[d] = m
+			}
+		}
 		w.schedule(retryTime)
 	}
 
@@ -270,11 +371,21 @@ func (w *watcher) flush() {
 		retry()
 		return
 	}
-	err := w.apply(paths, overflow)
+	err := w.apply(paths)
+	if err == nil {
+		err = w.openDB()
+	}
 	if err != nil {
 		log.Printf("WARN: Apply changes: %v", err)
 		w.closeDB() // opened again for the retry, in case it was the connection
 		retry()
+	} else {
+		w.advance(w.db, now, marks)
+		if len(missed) > 0 {
+			w.mu.Lock()
+			w.recheckLater(missed)
+			w.mu.Unlock()
+		}
 	}
 	// Not after every batch: while changes keep coming, a trim would only
 	// throw away what the next batch, 2 s later, reads back in.
@@ -294,6 +405,19 @@ func (w *watcher) goIdle() {
 	memory.Trim()
 }
 
+// openDB opens the index if it isn't. Must be called with procMu held.
+func (w *watcher) openDB() error {
+	if w.db != nil {
+		return nil
+	}
+	db, err := database.Open(w.dbPath)
+	if err != nil {
+		return err
+	}
+	w.db = db
+	return nil
+}
+
 // closeDB must be called with procMu held.
 func (w *watcher) closeDB() {
 	if w.db != nil {
@@ -304,27 +428,14 @@ func (w *watcher) closeDB() {
 
 // apply brings the index in line with the disk for every dirty path. Called
 // with procMu held.
-func (w *watcher) apply(paths map[string]struct{}, overflow bool) error {
-	if len(paths) == 0 && !overflow {
-		return nil
-	}
-	if w.db == nil {
-		db, err := database.Open(w.dbPath)
-		if err != nil {
-			return err
-		}
-		w.db = db
-	}
-	db := w.db
-
-	if overflow {
-		if err := db.MarkStale(); err != nil {
-			return err
-		}
-	}
+func (w *watcher) apply(paths map[string]struct{}) error {
 	if len(paths) == 0 {
 		return nil
 	}
+	if err := w.openDB(); err != nil {
+		return err
+	}
+	db := w.db
 
 	// Folders before what's inside them.
 	sorted := make([]string, 0, len(paths))
@@ -350,5 +461,9 @@ func (w *watcher) apply(paths map[string]struct{}, overflow bool) error {
 			return err
 		}
 	}
-	return ch.Commit()
+	if err := ch.Commit(); err != nil {
+		return err
+	}
+	reportImages(a.images)
+	return nil
 }

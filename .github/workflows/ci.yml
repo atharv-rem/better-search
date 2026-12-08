@@ -2,13 +2,32 @@
 # so a broken change shows up on its pull request instead of in a release.
 name: CI
 
+# Changes that can't affect the build (docs, the launch video, Markdown) skip
+# CI. Nothing requires CI to pass before merging, so a skipped run blocks nothing.
 on:
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "launch-video/**"
+      - "**/*.md"
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "launch-video/**"
+      - "**/*.md"
+
+# A new push to a pull request cancels the run still going for the old one.
+# Runs on main always finish, since main's runs are the ones that save caches.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
+    # Skip the release pull request that release-please opens: it only bumps
+    # version numbers and the changelog. CI still runs on main once it's merged.
+    if: ${{ !startsWith(github.head_ref, 'release-please--') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,18 +47,30 @@ jobs:
       - name: Install Rust
         run: rustup update stable --no-self-update && rustup default stable
 
+      # Only main saves the cache: a pull request's cache (~350 MB, ~40 s to
+      # upload) could only be used by that same pull request.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: better-search/src-tauri -> target
+          shared-key: ci
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # unsafeptr off: cache.go reads libc heap memory, which vet can't tell apart.
       - name: Vet Go programs
         working-directory: better-search/backend
         run: go vet -unsafeptr=false ./...
 
+      # A plain build: CI only needs to know they compile, and the Rust check
+      # needs the files to exist (Tauri checks every program it bundles is
+      # there). The release builds them with build-backend.ps1, which also
+      # downloads go-winres to give each one a name, version and icon.
       - name: Build Go programs
-        shell: pwsh
-        run: ./better-search/backend/scripts/build-backend.ps1
+        working-directory: better-search/backend
+        shell: bash
+        run: |
+          for p in helper watcher indexer; do
+            go build -o "../src-tauri/binaries/better-search-$p-x86_64-pc-windows-msvc.exe" "./cmd/$p"
+          done
 
       - name: Install npm packages
         working-directory: better-search

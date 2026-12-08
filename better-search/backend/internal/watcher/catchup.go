@@ -15,11 +15,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Changes made while the watcher wasn't running (the app was closed, the PC
-// was off) never reach it. So at start it checks the index against the disk,
-// but only looks at folders: adding, deleting or renaming a file updates its
-// folder's modified time, so a folder whose time still matches the index has
-// nothing new in it and its files are never listed.
+// The fallback for when the change journal can't say what changed
+// (recover.go): no bookmark yet, or the journal no longer reaches back to it.
+// It checks the index against the disk, but only looks at folders: adding,
+// deleting or renaming a file updates its folder's modified time, so a folder
+// whose time still matches the index has nothing new in it and its files are
+// never listed. A file only edited in place doesn't change its folder's time,
+// so this misses it.
 
 var errStopCatchUp = errors.New("catch-up stopped")
 
@@ -30,8 +32,9 @@ const (
 
 var procSetThreadPriority = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetThreadPriority")
 
-// catchUp checks a drive once, quietly in the background.
-func (w *watcher) catchUp(drive string) {
+// scanFolders checks a drive's folders once, quietly in the background. nil
+// when it got through all of them.
+func (w *watcher) scanFolders(drive string) error {
 	// Low CPU and disk priority for this thread, where the folder stats happen.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -42,14 +45,14 @@ func (w *watcher) catchUp(drive string) {
 
 	db, err := database.Open(w.dbPath)
 	if err != nil {
-		log.Printf("WARN: Catch-up %s: %v", drive, err)
-		return
+		return err
 	}
 	defer db.Close()
+	defer memory.Trim()
 
 	root, mtime, ok := db.Root(drive)
 	if !ok {
-		return
+		return errors.New("the drive isn't in the index")
 	}
 	start := time.Now()
 	// Asking opens a file, and this runs once per folder: ask once a second.
@@ -63,15 +66,10 @@ func (w *watcher) catchUp(drive string) {
 	}
 	c := &catcher{db: db, ix: w.ix.Load(), stop: stop}
 	err = c.dir(drive+`\`, root, mtime)
-	switch {
-	case errors.Is(err, errStopCatchUp):
-		log.Printf("Catch-up %s: stopped, a full index is running", drive)
-	case err != nil:
-		log.Printf("WARN: Catch-up %s: %v", drive, err)
-	default:
+	if err == nil {
 		log.Printf("Catch-up %s: checked %d folders, %d had changes, in %v", drive, c.folders, c.changed, time.Since(start).Round(time.Millisecond))
 	}
-	memory.Trim()
+	return err
 }
 
 type catcher struct {
@@ -171,7 +169,11 @@ func (c *catcher) reconcile(path string, id, mtime int64) error {
 		ch.Rollback()
 		return err
 	}
-	return ch.Commit()
+	if err := ch.Commit(); err != nil {
+		return err
+	}
+	reportImages(a.images)
+	return nil
 }
 
 // unchanged is true if an entry is as the index has it. Files are compared by

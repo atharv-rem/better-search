@@ -3,20 +3,19 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
+import { ArrowClockwiseIcon, DownloadSimpleIcon } from "@/lib/phosphor";
 import {
-  ArrowClockwiseIcon,
-  DownloadSimpleIcon,
-  GearSixIcon,
-  GlobeIcon,
-  HouseIcon,
-  HardDrivesIcon,
-  InfoIcon,
-  KeyIcon,
-  MagnifyingGlassIcon,
-  TerminalIcon,
-  WrenchIcon,
-  type IconProps,
-} from "@/lib/phosphor";
+  GearNavIcon,
+  GlobeNavIcon,
+  HardDriveNavIcon,
+  HouseNavIcon,
+  InfoNavIcon,
+  KeyNavIcon,
+  MagnifierNavIcon,
+  TerminalNavIcon,
+  WrenchNavIcon,
+  type NavIconProps,
+} from "@/lib/nav-icons";
 import { saveSettings, useSettings, type Settings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import { usePendingUpdate } from "@/lib/update";
@@ -34,16 +33,16 @@ import { TroubleshootingSection } from "@/settings/troubleshooting-section";
 type Save = (change: (s: Settings) => Settings) => Promise<string | null>;
 type SectionProps = { settings: Settings; save: Save };
 
-const SECTIONS: { id: string; name: string; icon: ComponentType<IconProps>; Content: ComponentType<SectionProps> }[] = [
-  { id: "home", name: "Home", icon: HouseIcon, Content: () => null },
-  { id: "general", name: "General", icon: GearSixIcon, Content: GeneralSection },
-  { id: "indexing", name: "Indexing", icon: HardDrivesIcon, Content: IndexingSection },
-  { id: "search", name: "Search", icon: MagnifyingGlassIcon, Content: SearchSection },
-  { id: "web", name: "Web search", icon: GlobeIcon, Content: WebSection },
-  { id: "shortcuts", name: "Shortcuts", icon: TerminalIcon, Content: ShortcutsSection },
-  { id: "api-keys", name: "API keys", icon: KeyIcon, Content: ApiKeysSection },
-  { id: "troubleshooting", name: "Troubleshoot", icon: WrenchIcon, Content: TroubleshootingSection },
-  { id: "about", name: "About", icon: InfoIcon, Content: AboutSection },
+const SECTIONS: { id: string; name: string; icon: ComponentType<NavIconProps>; Content: ComponentType<SectionProps> }[] = [
+  { id: "home", name: "Home", icon: HouseNavIcon, Content: () => null },
+  { id: "general", name: "General", icon: GearNavIcon, Content: GeneralSection },
+  { id: "indexing", name: "Indexing", icon: HardDriveNavIcon, Content: IndexingSection },
+  { id: "search", name: "Search", icon: MagnifierNavIcon, Content: SearchSection },
+  { id: "web", name: "Web search", icon: GlobeNavIcon, Content: WebSection },
+  { id: "shortcuts", name: "Shortcuts", icon: TerminalNavIcon, Content: ShortcutsSection },
+  { id: "api-keys", name: "API keys", icon: KeyNavIcon, Content: ApiKeysSection },
+  { id: "troubleshooting", name: "Troubleshoot", icon: WrenchNavIcon, Content: TroubleshootingSection },
+  { id: "about", name: "About", icon: InfoNavIcon, Content: AboutSection },
 ];
 
 const SECTION_KEY = "settings-section";
@@ -150,9 +149,9 @@ export function SettingsWindow() {
                 active ? "bg-white/[0.08] text-white" : "text-zinc-400 hover:bg-white/[0.04] hover:text-white"
               )}
             >
-              {/* A fixed box, so glyphs of different widths (the filled house) sit on one line. */}
-              <span className="flex size-4 shrink-0 items-center justify-center">
-                <Icon size={14} weight={active ? "fill" : "regular"} />
+              {/* Light grey front parts, a dark grey body and a mid grey overlap, in every state. */}
+              <span className="flex size-4 shrink-0 items-center justify-center text-zinc-300">
+                <Icon size={14} />
               </span>
               <span className="truncate">{name}</span>
               {id === "about" && pendingUpdate && (

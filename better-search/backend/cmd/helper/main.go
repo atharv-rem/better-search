@@ -182,6 +182,19 @@ func main() {
 				out.OK(req.ID, req.Type, nil, map[string]any{"pending": pending})
 			}(req)
 
+		case ipc.TypeImagesCheck:
+			go func(req ipc.Request) {
+				pending, err := pictures.Check(context.Background(), req.Folders, req.Paths, excluded.skip)
+				if err != nil {
+					out.Error(req.ID, req.Type, err.Error())
+					return
+				}
+				if pending == nil {
+					pending = []images.Image{}
+				}
+				out.OK(req.ID, req.Type, nil, map[string]any{"pending": pending})
+			}(req)
+
 		case ipc.TypeImagesAdd:
 			go func(req ipc.Request) {
 				if err := pictures.Add(context.Background(), req.Images); err != nil {
