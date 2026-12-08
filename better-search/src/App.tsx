@@ -3,9 +3,10 @@ import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowSquareOutIcon, CaretDownIcon, CheckIcon, ClockCounterClockwiseIcon, GearSixIcon } from "@/lib/phosphor";
+import { ArrowSquareOutIcon, CaretDownIcon, CheckIcon, ClockCounterClockwiseIcon } from "@/lib/phosphor";
+import { GearNavIcon, RamNavIcon } from "@/lib/nav-icons";
 import { GlobalSearchIcon } from "@/components/global-search-icon";
-import { RamIcon, TimeIcon } from "@/components/stat-icons";
+import { TimeIcon } from "@/components/stat-icons";
 import { BrowserIcon, DEFAULT_BROWSER, type BrowserOption } from "@/components/browser-icon";
 import {
   DropdownMenu,
@@ -1024,7 +1025,7 @@ function App() {
               </span>
             )}
             <span className={statPill} style={{ boxShadow: statPillShadow }}>
-              <RamIcon size={11} />
+              <RamNavIcon size={11} />
               {memoryMb === null ? (
                 <span className="h-2 w-8 animate-pulse rounded-sm bg-white/15" role="status" aria-label="Reading memory usage" />
               ) : (
@@ -1089,7 +1090,7 @@ function App() {
               className="relative"
               onClick={() => invoke("open_settings").catch((err) => console.error("Failed to open settings:", err))}
             >
-              <GearSixIcon size={16} />
+              <GearNavIcon size={16} />
               {pendingUpdate && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-sky-400" />}
             </Button>
           }

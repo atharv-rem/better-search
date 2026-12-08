@@ -65,7 +65,7 @@ fn start_backend(app: &AppHandle) {
     let (mut rx, child) = match spawned {
         Ok(v) => v,
         Err(e) => {
-            log::error!("Failed to start backend: {e}");
+            log::error!("Couldn't start the search backend, so searches won't return files; it's tried again the next time the search window opens. Details: {e}");
             return;
         }
     };
@@ -100,7 +100,7 @@ fn start_backend(app: &AppHandle) {
                     let mut current = state.0.lock().unwrap();
                     if current.as_ref().map(|c| c.pid()) == Some(pid) {
                         *current = None;
-                        log::error!("Backend exited unexpectedly: {status:?}");
+                        log::error!("The search backend stopped unexpectedly; it's started again the next time the search window opens. Details: {status:?}");
                         // Nothing in flight will be answered.
                         app.state::<PendingReplies>().0.lock().unwrap().clear();
                     }
@@ -144,7 +144,7 @@ fn start_watcher(app: &AppHandle) {
     let (mut rx, child) = match spawned {
         Ok(v) => v,
         Err(e) => {
-            log::error!("Failed to start watcher: {e}");
+            log::error!("Couldn't start the file watcher, so new, changed and deleted files won't show in search until Better Search is restarted. Details: {e}");
             return;
         }
     };
@@ -156,13 +156,22 @@ fn start_watcher(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         while let Some(event) = rx.recv().await {
             match event {
+                // stdout carries the image files it saw added or changed,
+                // one "image\t<path>" line each (apply.go reportImages);
+                // its log goes to stderr.
+                CommandEvent::Stdout(line) if line.starts_with(b"image\t") => {
+                    let path = String::from_utf8_lossy(&line[6..]).trim_end().to_string();
+                    if !path.is_empty() {
+                        images::image_changed(&app, path);
+                    }
+                }
                 CommandEvent::Stdout(line) | CommandEvent::Stderr(line) => logs::relay("watcher", &line),
                 CommandEvent::Terminated(status) => {
                     let state = app.state::<Watcher>();
                     let mut current = state.0.lock().unwrap();
                     if current.as_ref().map(|c| c.pid()) == Some(pid) {
                         *current = None;
-                        log::warn!("Watcher exited: {status:?}");
+                        log::warn!("The file watcher stopped, so file changes won't show in search until Better Search is restarted. Details: {status:?}");
                     }
                     break;
                 }
@@ -222,7 +231,7 @@ fn tie_to_app(pid: u32) {
             std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
         );
         if let Err(e) = set {
-            log::error!("Failed to set up the sidecars' job: {e}");
+            log::error!("Couldn't link the background programs to the app, so they may keep running if Better Search is force-closed. Details: {e}");
             let _ = CloseHandle(job);
             return None;
         }
@@ -233,11 +242,11 @@ fn tie_to_app(pid: u32) {
         match OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid) {
             Ok(process) => {
                 if let Err(e) = AssignProcessToJobObject(HANDLE(job as *mut _), process) {
-                    log::error!("Failed to tie sidecar {pid} to the app: {e}");
+                    log::error!("Couldn't link background program {pid} to the app, so it may keep running if Better Search is force-closed. Details: {e}");
                 }
                 let _ = CloseHandle(process);
             }
-            Err(e) => log::error!("Failed to open sidecar {pid}: {e}"),
+            Err(e) => log::error!("Couldn't link background program {pid} to the app, so it may keep running if Better Search is force-closed. Details: {e}"),
         }
     }
 }
@@ -268,7 +277,7 @@ fn set_webview_low_memory(window: &WebviewWindow, low: bool) {
             .and_then(|core| core.cast::<ICoreWebView2_19>())
             .and_then(|core| core.SetMemoryUsageTargetLevel(level));
         if let Err(e) = result {
-            log::warn!("Failed to set WebView memory level: {e}");
+            log::warn!("Couldn't ask the window to use less memory while hidden; it may use more memory than usual. Details: {e}");
         }
         // Not in `tauri dev`: a suspended page can't take Vite's updates, so
         // they pile up and run as a full reload the moment Alt+S resumes it,
@@ -293,13 +302,13 @@ unsafe fn set_webview_suspended(
 
     let core = match controller.CoreWebView2().and_then(|core| core.cast::<ICoreWebView2_3>()) {
         Ok(core) => core,
-        Err(e) => return log::warn!("WebView suspend unsupported: {e}"),
+        Err(e) => return log::warn!("This version of WebView2 can't pause hidden windows, so they use more memory while hidden. Details: {e}"),
     };
     let result = if suspended {
         controller.SetIsVisible(false).and_then(|_| {
             core.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|err, ok| {
                 if err.is_err() || !ok {
-                    log::warn!("WebView did not suspend: {err:?}");
+                    log::warn!("The hidden window couldn't be paused, so it uses more memory than usual until it's shown again. Details: {err:?}");
                 }
                 Ok(())
             })))
@@ -308,7 +317,7 @@ unsafe fn set_webview_suspended(
         core.Resume().and_then(|_| controller.SetIsVisible(true))
     };
     if let Err(e) = result {
-        log::warn!("Failed to {} WebView: {e}", if suspended { "suspend" } else { "resume" });
+        log::warn!("Couldn't {} the window's web view. Details: {e}", if suspended { "pause the hidden" } else { "wake up" });
     }
 }
 
@@ -479,7 +488,7 @@ fn open_search(app: &AppHandle, mode: Mode) {
     tauri::async_runtime::spawn(async move {
         match create_search_window(&app) {
             Ok(window) => show_search(&window, mode),
-            Err(e) => log::error!("Failed to create search window: {e}"),
+            Err(e) => log::error!("Couldn't open the search window. Details: {e}"),
         }
     });
 }
@@ -604,7 +613,7 @@ fn open_onboarding(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = build_panel(&app, ONBOARDING_LABEL, "Welcome to Better Search", ONBOARDING_SIZE.0, ONBOARDING_SIZE.1) {
-            log::error!("Failed to open the first-run screen: {e}");
+            log::error!("Couldn't open the welcome screen. Details: {e}");
         }
     });
 }
@@ -1568,15 +1577,15 @@ fn start_update_checks(app: &AppHandle) {
                             last_check = Some(SystemTime::now());
                             let version = found.map(|u| u.version);
                             if let Some(v) = &version {
-                                log::info!("Update {v} is available.");
+                                log::info!("Better Search {v} is available to install.");
                             }
                             *app.state::<PendingUpdate>().0.lock().unwrap() = version.clone();
                             let _ = app.emit("update-available", version);
                         }
                         // Offline, say: try again next hour.
-                        Err(e) => log::warn!("Couldn't check for updates: {e}"),
+                        Err(e) => log::warn!("Couldn't check for updates (offline?); trying again in an hour. Details: {e}"),
                     },
-                    Err(e) => log::warn!("Couldn't check for updates: {e}"),
+                    Err(e) => log::warn!("Couldn't check for updates (offline?); trying again in an hour. Details: {e}"),
                 }
             }
             tokio::time::sleep(Duration::from_secs(60 * 60)).await;
@@ -1609,13 +1618,18 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::Builder::new().app_name("better-search").build())
         .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
         .plugin(tauri_plugin_shell::init())
+        // Before the log plugin: it clears out old entries before the file is opened.
+        .plugin(logs::prune_plugin())
         .plugin(
             tauri_plugin_log::Builder::new()
                 .targets([
                     tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout),
+                    // Only problems are kept: everyday activity (info) goes to
+                    // the terminal in development and is never stored.
                     tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
                         file_name: Some("better-search".into()),
-                    }),
+                    })
+                    .filter(|meta| meta.level() <= tauri_plugin_log::log::Level::Warn),
                 ])
                 .level(tauri_plugin_log::log::LevelFilter::Info)
                 // The Troubleshooting page shows these times as they are.
@@ -1624,6 +1638,8 @@ pub fn run() {
         )
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        // Dragging a result out of the search onto another app (search-results.tsx).
+        .plugin(tauri_plugin_drag::init())
         .invoke_handler(tauri::generate_handler![
             resize_window,
             hide_window,
@@ -1647,7 +1663,7 @@ pub fn run() {
             open_indexing_options,
             images::image_index_status,
             images::delete_image_index,
-            logs::recent_problems,
+            logs::recent_log,
             can_update,
             pending_update,
             settings::get_settings,
@@ -1655,6 +1671,7 @@ pub fn run() {
             settings::pause_shortcut,
             settings::list_drives,
             storage::index_location,
+            storage::app_footprint,
             storage::move_index,
             web_search::api_keys,
             web_search::save_api_key,
@@ -1680,7 +1697,7 @@ pub fn run() {
             // No window until the first Alt+S ("create": false in tauri.conf.json).
             let saved = settings::load(app.handle());
             if let Err(e) = settings::register_shortcut(app.handle(), &saved.shortcut) {
-                log::error!("{e} Falling back to {}.", settings::DEFAULT_SHORTCUT);
+                log::error!("Couldn't use the saved search shortcut: {e} Using {} instead.", settings::DEFAULT_SHORTCUT);
                 settings::register_shortcut(app.handle(), settings::DEFAULT_SHORTCUT)?;
             }
             let first_run = !saved.onboarded;
@@ -1704,7 +1721,7 @@ pub fn run() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = create_search_window(&handle) {
-                    log::error!("Failed to pre-create search window: {e}");
+                    log::error!("Couldn't prepare the search window in advance, so it's made the first time it's opened instead (slower). Details: {e}");
                 }
             });
 

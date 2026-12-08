@@ -5,10 +5,12 @@ flowchart TB
   end
   subgraph Every["Every start"]
     direction LR
-    Start["Compare folder<br/>modification times"] --> Catch["Catch up on changes<br/>made while closed"]
+    Start["Read each drive's change journal<br/>from its bookmark"] --> Catch["Catch up on changes<br/>made while closed"]
+    Start -.->|"no bookmark yet"| Folders["Compare folder<br/>modification times"] -.-> Catch
   end
   subgraph Live["While running"]
     direction LR
-    Watch["ReadDirectoryChangesW<br/>reports each change"] --> Apply["Watcher updates the index"]
+    Watch["ReadDirectoryChangesW<br/>reports each change"] --> Apply["Watcher updates the index<br/>and moves the bookmark"]
+    Watch -.->|"events dropped in a burst"| Journal["Read the change journal<br/>once things calm down"] -.-> Apply
   end
   First --> Every --> Live

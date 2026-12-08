@@ -1,6 +1,6 @@
 # Better Search privacy policy
 
-Last updated: 25 October 2026
+Last updated: 8 December 2026
 
 Better Search is a file search for Windows, made by Atharv Remeshan. It works on your computer. There is no account, no analytics and no advertising, and the developer receives nothing from the app.
 
@@ -10,12 +10,13 @@ Better Search is a file search for Windows, made by Atharv Remeshan. It works on
 |---|---|---|
 | An index of file and folder names, sizes and modified times for your NTFS drives (not file contents) | `%LOCALAPPDATA%\better-search\index.db` | So searches never scan your disk |
 | How often and when you open results | In the same index | To rank files you open often higher |
+| For each drive, a bookmark of how far through Windows' NTFS change journal the index is current (a number, not a list of files) | In the same index | So changes made while the app was closed are found at the next start |
 | The text in your images, if you turn on "Index text in images" (read by Windows' own text recognition, on this computer) | `images.db` next to the index | So content searches find screenshots and photos by their words. Off unless you turn it on; Settings can delete it |
 | Your settings (shortcut, excluded drives and folders, search options) | The app's data folder | To remember your choices |
 | Your recent searches | `recent.json` in the app's data folder | Listed under the empty search box. Turn this off in Settings and nothing is kept; the list can be cleared there too |
 | Web search and AI API keys you add | Windows Credential Manager | So web search and AI answers can sign in to the provider you chose |
 | Web search usage counts | `usage.json` in the app's data folder | To show your remaining credits |
-| A log file | The app's log folder (Settings can open it) | To diagnose problems. It records app events, not your searches |
+| A log file of warnings and errors | The app's log folder (Settings can open it) | To diagnose problems. It records app events, not your searches. Entries older than 10 days are removed when the app starts |
 
 Searching inside files (`\` in the search bar) asks Windows Search, the index Windows already keeps of your files' contents, which files contain your words. Better Search doesn't read or store file contents for this; the search stays on your computer between the app and Windows.
 
@@ -24,6 +25,8 @@ All of this stays on your computer. Uninstalling Better Search removes it when y
 ## Administrator access
 
 Reading each drive's file list directly needs administrator rights. Better Search asks Windows for them (the UAC prompt) when it builds the index, and only a short-lived indexing program runs with them. It reads file and folder names, not what is inside your files. If you decline, the app still starts but can't index your drives.
+
+Keeping the index current doesn't need administrator rights. The file watcher reads each drive's change journal, Windows' own record of which files were created, changed, renamed or deleted, through a permission Windows gives every user. Like the indexer, it reads names, not contents.
 
 ## What leaves your computer
 

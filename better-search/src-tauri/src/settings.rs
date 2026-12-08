@@ -185,7 +185,7 @@ pub fn load(app: &AppHandle) -> Settings {
     let Some(path) = path(app) else { return Settings::default() };
     match std::fs::read_to_string(&path) {
         Ok(text) => with_free_content_trigger(serde_json::from_str(&text).unwrap_or_else(|e| {
-            log::warn!("Ignoring unreadable {}: {e}", path.display());
+            log::warn!("Couldn't read the settings file {}, so using the default settings. Details: {e}", path.display());
             Settings::default()
         })),
         Err(_) => Settings::default(),
@@ -341,7 +341,7 @@ pub fn register_shortcut(app: &AppHandle, accelerator: &str) -> Result<(), Strin
             }
         })
         .map_err(|e| {
-            log::warn!("Failed to register {accelerator}: {e}");
+            log::warn!("Couldn't set up the {accelerator} shortcut; another app may already use it. Details: {e}");
             format!("{accelerator} is already used by another app.")
         })?;
     let snap = Shortcut::from_str(SNAP_SHORTCUT).expect("SNAP_SHORTCUT parses");
@@ -352,7 +352,7 @@ pub fn register_shortcut(app: &AppHandle, accelerator: &str) -> Result<(), Strin
             }
         });
         if let Err(e) = registered {
-            log::warn!("Failed to register {SNAP_SHORTCUT}: {e}");
+            log::warn!("Couldn't set up the {SNAP_SHORTCUT} shortcut for Snap; another app may already use it, so Snap won't open from the keyboard. Details: {e}");
         }
     }
     Ok(())
@@ -386,7 +386,7 @@ pub fn update_settings(app: AppHandle, state: State<'_, SettingsState>, settings
     // Turned off: forget the ones kept so far too.
     if !settings.search.remember_recent {
         if let Err(e) = crate::recent::clear(&app) {
-            log::warn!("Couldn't clear recent searches: {e}");
+            log::warn!("Couldn't clear the list of recent searches after remembering them was turned off. Details: {e}");
         }
     }
     let old_images = std::mem::replace(&mut *current, settings.clone()).images;

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as autostartEnabled } from "@tauri-apps/plugin-autostart";
-import { ArrowCounterClockwiseIcon, MinusIcon, PlusIcon, PowerIcon, TrashIcon } from "@/lib/phosphor";
+import { PowerNavIcon, ResetNavIcon, ResizeNavIcon, TrashNavIcon } from "@/lib/nav-icons";
+import { MinusIcon, PlusIcon } from "@/lib/phosphor";
 import { DEFAULT_SETTINGS, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP, type Settings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import { ActionButton, Group, Keys, keysOf, Row, Switch } from "@/settings/controls";
@@ -13,22 +14,16 @@ type Save = (change: (s: Settings) => Settings) => Promise<string | null>;
 export function GeneralSection({ settings, save }: { settings: Settings; save: Save }) {
   return (
     <>
-      <Group title="Shortcut">
+      <Group>
         <ShortcutCard shortcut={settings.shortcut} save={save} />
       </Group>
-      <Group title="Startup">
+      <Group>
         <LaunchAtStartupRow />
       </Group>
-      <Group title="Appearance">
+      <Group>
         <UiScaleRow scale={settings.ui_scale} save={save} />
       </Group>
-      <Group title="App" footer="Better Search keeps running in the background so the shortcut works. Quitting stops it until you open it again.">
-        <Row label="Quit Better Search">
-          <ActionButton variant="danger" onClick={() => invoke("quit_app")}>
-            <PowerIcon size={14} />
-            Quit
-          </ActionButton>
-        </Row>
+      <Group>
         <UninstallRow />
       </Group>
     </>
@@ -45,13 +40,9 @@ function UninstallRow() {
     invoke("uninstall_app").catch((err) => setError(`Couldn't start the uninstaller: ${err}`));
   };
   return (
-    <Row
-      label="Uninstall Better Search"
-      description="Removes the app. The uninstaller asks whether to delete your settings and search index too."
-      error={error}
-    >
+    <Row label="Uninstall Better Search" error={error}>
       <ActionButton variant="danger" onClick={uninstall}>
-        <TrashIcon size={14} />
+        <TrashNavIcon size={14} />
         Uninstall
       </ActionButton>
     </Row>
@@ -80,14 +71,19 @@ function LaunchAtStartupRow() {
   };
 
   return (
-    <Row label="Launch at startup" description="Start Better Search when you sign in to Windows." error={error}>
+    <Row
+      label="Launch at startup"
+      description="Start Better Search when you sign in to Windows."
+      error={error}
+      icon={<PowerNavIcon size={18} />}
+    >
       <Switch checked={enabled ?? false} disabled={enabled === null} onChange={toggle} label="Launch at startup" />
     </Row>
   );
 }
 
 const stepButton =
-  "flex size-7 shrink-0 items-center justify-center rounded-md bg-white/[0.07] text-white transition-colors hover:bg-white/[0.11] disabled:pointer-events-none disabled:opacity-40";
+  "flex size-7 shrink-0 items-center justify-center rounded-lg bg-linear-to-b from-white/[0.1] to-white/[0.04] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_2px_6px_-2px_rgb(0_0_0/0.7)] ring-1 ring-white/[0.08] transition-[background-color,box-shadow] hover:from-white/[0.14] hover:to-white/[0.06] active:shadow-none disabled:pointer-events-none disabled:opacity-40";
 
 /** Every size the steps reach: 70%, 80%, ... 150%. */
 const UI_SCALES = Array.from(
@@ -107,18 +103,26 @@ function UiScaleRow({ scale, save }: { scale: number; save: Save }) {
 
   return (
     <div>
-      <Row label="Interface size" description="Makes the search bar, results and preview bigger or smaller." error={error}>
+      <Row
+        label="Interface size"
+        description="Makes the search bar, results and preview bigger or smaller."
+        error={error}
+        icon={<ResizeNavIcon size={18} />}
+      >
         {percent !== 100 && (
           <ActionButton aria-label="Reset to 100%" onClick={() => apply(1)}>
-            <ArrowCounterClockwiseIcon size={14} />
+            <ResetNavIcon size={14} />
             Reset
           </ActionButton>
         )}
-        <span aria-live="polite" className="w-10 text-right text-[12px] leading-4 font-medium text-white tabular-nums">
+        <span
+          aria-live="polite"
+          className="min-w-11 rounded-md bg-white/[0.05] px-1.5 py-1 text-center text-[12px] leading-4 font-medium text-white tabular-nums ring-1 ring-white/[0.07]"
+        >
           {percent}%
         </span>
       </Row>
-      <div className="flex items-center gap-3 px-3.5 pb-3.5">
+      <div className="flex items-center gap-3 px-3.5 pt-1 pb-4">
         <button
           type="button"
           aria-label="Smaller"
@@ -144,9 +148,13 @@ function UiScaleRow({ scale, save }: { scale: number; save: Save }) {
             >
               <span
                 className={cn(
-                  "w-full rounded-[3px] transition-colors duration-150",
-                  p === percent ? "bg-white" : p < percent ? "bg-white/35 group-hover:bg-white/50" : "bg-white/[0.08] group-hover:bg-white/20",
-                  p === 100 && p !== percent && "ring-1 ring-white/20"
+                  "w-full rounded-[3px] transition-[background-color,box-shadow] duration-200",
+                  p === percent
+                    ? "bg-white shadow-[0_0_14px_rgb(255_255_255/0.35)]"
+                    : p < percent
+                      ? "bg-linear-to-t from-white/20 to-white/45 group-hover:to-white/60"
+                      : "bg-white/[0.06] group-hover:bg-white/15",
+                  p === 100 && p !== percent && "ring-1 ring-white/25 ring-inset"
                 )}
                 style={{ height: `${30 + (70 * i) / (UI_SCALES.length - 1)}%` }}
               />
@@ -250,7 +258,16 @@ function ShortcutCard({ shortcut, save }: { shortcut: string; save: Save }) {
   const defaultKeys = keysOf(DEFAULT_SETTINGS.shortcut);
 
   return (
-    <div className="flex flex-col items-center gap-3 px-3.5 pt-6 pb-4">
+    <div className="relative isolate flex flex-col items-center gap-3 overflow-hidden rounded-xl px-3.5 pt-7 pb-5">
+      {/* A dot grid behind the keys, fading out toward the edges, and a light from above. */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 -z-10 [background-image:radial-gradient(rgb(255_255_255/0.09)_1px,transparent_1px)] [background-size:12px_12px] [mask-image:radial-gradient(ellipse_60%_70%_at_50%_40%,black,transparent)]"
+      />
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-28 [background:radial-gradient(ellipse_50%_100%_at_50%_0%,rgb(255_255_255/0.06),transparent)]"
+      />
       <button
         ref={buttonRef}
         type="button"
@@ -263,8 +280,8 @@ function ShortcutCard({ shortcut, save }: { shortcut: string; save: Save }) {
         className={cn(
           "relative isolate flex h-[76px] min-w-56 items-center justify-center rounded-xl px-6 outline-hidden transition-colors focus-visible:ring-1 focus-visible:ring-[#6B97FF]",
           recording
-            ? "bg-[#6B97FF]/[0.08] ring-1 ring-[#6B97FF]/50"
-            : "bg-white/[0.02] ring-1 ring-white/[0.06] hover:bg-white/[0.04]"
+            ? "bg-[#6B97FF]/[0.08] ring-1 ring-[#6B97FF]/50 shadow-[0_0_32px_-8px_rgb(107_151_255/0.5)]"
+            : "bg-linear-to-b from-white/[0.05] to-white/[0.015] shadow-[inset_0_1px_0_rgb(255_255_255/0.06),0_12px_28px_-16px_rgb(0_0_0/0.9)] ring-1 ring-white/[0.08] backdrop-blur-sm hover:from-white/[0.07] hover:to-white/[0.025]"
         )}
       >
         {/* A soft glow under the keys. */}
@@ -291,7 +308,7 @@ function ShortcutCard({ shortcut, save }: { shortcut: string; save: Save }) {
       </button>
 
       <div className="flex flex-col items-center gap-1 text-center">
-        <span className="text-[12px] leading-4 text-white">
+        <span className="text-[12px] leading-4 font-medium text-white">
           {recording ? "Press the new combination" : "Opens and closes the search from anywhere"}
         </span>
         <span className="text-[11px] leading-4 text-zinc-500">
@@ -313,7 +330,7 @@ function ShortcutCard({ shortcut, save }: { shortcut: string; save: Save }) {
 
       {!isDefault && !recording && (
         <ActionButton aria-label={`Reset to ${defaultKeys.join("+")}`} onClick={() => apply(DEFAULT_SETTINGS.shortcut)}>
-          <ArrowCounterClockwiseIcon size={14} />
+          <ResetNavIcon size={14} />
           Reset to {defaultKeys.join(" + ")}
         </ActionButton>
       )}

@@ -260,12 +260,13 @@ func (ix *Indexer) Run() ([]DriveStats, error) {
 	}()
 	for _, d := range drives {
 		if ix.skipDrives[d] {
-			log.Printf("Skipping %s: excluded in settings", d)
+			log.Printf("Skipping drive %s: it's turned off in Settings > Indexing.", d)
 			continue
 		}
 		v, err := openVolume(d)
 		if err != nil {
-			log.Printf("WARN: Skipping %s: %v", d, err)
+			log.Printf("WARN: Skipping drive %s: couldn't open it to read its file list, so its files won't be "+
+				"searchable. Details: %v", d, err)
 			continue
 		}
 		idx, err := ix.store.VolumeIndex(v.serial)
@@ -305,7 +306,8 @@ func (ix *Indexer) Run() ([]DriveStats, error) {
 		}
 		took := time.Since(start)
 		s := DriveStats{Drive: t.vol.drive, Records: int64(len(scan.entries)), Files: n, DurationMs: took.Milliseconds()}
-		log.Printf("Indexed %s: %d files from %d MFT records in %v", s.Drive, s.Files, s.Records, took.Round(time.Millisecond))
+		log.Printf("Indexed drive %s: %d files and folders (from %d entries in its file table) in %v.",
+			s.Drive, s.Files, s.Records, took.Round(time.Millisecond))
 		stats = append(stats, s)
 	}
 
@@ -314,7 +316,7 @@ func (ix *Indexer) Run() ([]DriveStats, error) {
 		return nil, err
 	}
 	committed = true
-	log.Printf("Search index built in %v", time.Since(commitStart).Round(time.Millisecond))
+	log.Printf("Search index rebuilt and saved (saving took %v).", time.Since(commitStart).Round(time.Millisecond))
 	return stats, nil
 }
 

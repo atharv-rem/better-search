@@ -1,27 +1,30 @@
-import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
+import { ArrowClockwiseIcon, DownloadSimpleIcon } from "@/lib/phosphor";
 import {
-  ArrowClockwiseIcon,
-  DownloadSimpleIcon,
-  GearSixIcon,
-  GlobeIcon,
-  HouseIcon,
-  HardDrivesIcon,
-  InfoIcon,
-  KeyIcon,
-  MagnifyingGlassIcon,
-  TerminalIcon,
-  WrenchIcon,
-  type IconProps,
-} from "@/lib/phosphor";
+  GearNavIcon,
+  GlobeNavIcon,
+  HardDriveNavIcon,
+  HouseNavIcon,
+  InfoNavIcon,
+  KeyNavIcon,
+  PowerNavIcon,
+  MagnifierNavIcon,
+  TerminalNavIcon,
+  UpdateNavIcon,
+  WrenchNavIcon,
+  type NavIconProps,
+} from "@/lib/nav-icons";
 import { saveSettings, useSettings, type Settings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import { usePendingUpdate } from "@/lib/update";
 import { panelShadow } from "@/lib/surface-classes";
 import { ActionButton, Group, Row } from "@/settings/controls";
+import { AboutSection } from "@/settings/about-section";
+import { UpdateFigure } from "@/settings/update-figure";
 import { ApiKeysSection } from "@/settings/api-keys-section";
 import { GeneralSection } from "@/settings/general-section";
 import { HomeSection } from "@/settings/home-section";
@@ -34,19 +37,40 @@ import { TroubleshootingSection } from "@/settings/troubleshooting-section";
 type Save = (change: (s: Settings) => Settings) => Promise<string | null>;
 type SectionProps = { settings: Settings; save: Save };
 
-const SECTIONS: { id: string; name: string; icon: ComponentType<IconProps>; Content: ComponentType<SectionProps> }[] = [
-  { id: "home", name: "Home", icon: HouseIcon, Content: () => null },
-  { id: "general", name: "General", icon: GearSixIcon, Content: GeneralSection },
-  { id: "indexing", name: "Indexing", icon: HardDrivesIcon, Content: IndexingSection },
-  { id: "search", name: "Search", icon: MagnifyingGlassIcon, Content: SearchSection },
-  { id: "web", name: "Web search", icon: GlobeIcon, Content: WebSection },
-  { id: "shortcuts", name: "Shortcuts", icon: TerminalIcon, Content: ShortcutsSection },
-  { id: "api-keys", name: "API keys", icon: KeyIcon, Content: ApiKeysSection },
-  { id: "troubleshooting", name: "Troubleshoot", icon: WrenchIcon, Content: TroubleshootingSection },
-  { id: "about", name: "About", icon: InfoIcon, Content: AboutSection },
+const SECTIONS: { id: string; name: string; icon: ComponentType<NavIconProps>; Content: ComponentType<SectionProps> }[] = [
+  { id: "home", name: "Home", icon: HouseNavIcon, Content: () => null },
+  { id: "general", name: "General", icon: GearNavIcon, Content: GeneralSection },
+  { id: "indexing", name: "Indexing", icon: HardDriveNavIcon, Content: IndexingSection },
+  { id: "search", name: "Search", icon: MagnifierNavIcon, Content: SearchSection },
+  { id: "web", name: "Web search", icon: GlobeNavIcon, Content: WebSection },
+  { id: "shortcuts", name: "Shortcuts", icon: TerminalNavIcon, Content: ShortcutsSection },
+  { id: "api-keys", name: "API keys", icon: KeyNavIcon, Content: ApiKeysSection },
+  { id: "troubleshooting", name: "Troubleshoot", icon: WrenchNavIcon, Content: TroubleshootingSection },
+  { id: "about", name: "About", icon: InfoNavIcon, Content: AboutSection },
+  { id: "update", name: "Update", icon: UpdateNavIcon, Content: UpdateSection },
 ];
 
 const SECTION_KEY = "settings-section";
+
+// What the Update entry in the sidebar reads while an update downloads and
+// installs; null shows its usual name. Lives outside the page so it holds
+// when another page is open.
+let updateLabel: string | null = null;
+const updateLabelListeners = new Set<() => void>();
+function setUpdateLabel(label: string | null) {
+  if (label === updateLabel) return;
+  updateLabel = label;
+  updateLabelListeners.forEach((fn) => fn());
+}
+function useUpdateLabel() {
+  return useSyncExternalStore(
+    (fn) => {
+      updateLabelListeners.add(fn);
+      return () => updateLabelListeners.delete(fn);
+    },
+    () => updateLabel
+  );
+}
 
 function loadSection() {
   try {
@@ -68,6 +92,7 @@ export function SettingsWindow() {
   const [sectionId, setSectionId] = useState(loadSection);
   const section = SECTIONS.find((s) => s.id === sectionId) ?? SECTIONS[0];
   const pendingUpdate = usePendingUpdate();
+  const updateNavLabel = useUpdateLabel();
   const latest = useRef(settings);
   latest.current = settings;
 
@@ -150,17 +175,32 @@ export function SettingsWindow() {
                 active ? "bg-white/[0.08] text-white" : "text-zinc-400 hover:bg-white/[0.04] hover:text-white"
               )}
             >
-              {/* A fixed box, so glyphs of different widths (the filled house) sit on one line. */}
-              <span className="flex size-4 shrink-0 items-center justify-center">
-                <Icon size={14} weight={active ? "fill" : "regular"} />
+              {/* Light grey front parts, a dark grey body and a mid grey overlap, in every state. */}
+              <span className="relative flex size-4 shrink-0 items-center justify-center text-zinc-300">
+                <Icon size={14} />
+                {id === "update" && pendingUpdate && (
+                  <span
+                    className="absolute -top-px -right-px size-1.5 rounded-full bg-red-500 ring-2 ring-[#070707]"
+                    aria-label="Update available"
+                  />
+                )}
               </span>
-              <span className="truncate">{name}</span>
-              {id === "about" && pendingUpdate && (
-                <span className="ml-auto size-1.5 shrink-0 rounded-full bg-sky-400" aria-label="Update available" />
-              )}
+              <span className="truncate">{(id === "update" && updateNavLabel) || name}</span>
             </button>
           );
         })}
+
+        {/* Pinned to the bottom: stops the app. */}
+        <button
+          type="button"
+          onClick={() => invoke("quit_app")}
+          className="group mt-auto flex h-7 items-center gap-2 rounded-md px-2 text-left text-[12px] leading-4 text-zinc-400 transition-colors hover:bg-red-500/10 hover:text-red-400"
+        >
+          <span className="flex size-4 shrink-0 items-center justify-center text-zinc-300 transition-colors group-hover:text-red-400">
+            <PowerNavIcon size={14} />
+          </span>
+          <span className="truncate">Quit</span>
+        </button>
       </nav>
 
       <main className="relative flex min-w-0 flex-1 flex-col">
@@ -199,7 +239,7 @@ type UpdateState =
   | { kind: "installing" }
   | { kind: "error"; message: string };
 
-function AboutSection() {
+function UpdateSection() {
   const [version, setVersion] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateState>({ kind: "idle" });
   useEffect(() => {
@@ -232,15 +272,20 @@ function AboutSection() {
     let total = 0;
     let done = 0;
     setUpdate({ kind: "downloading", percent: null });
+    setUpdateLabel("Updating…");
     try {
       await found.downloadAndInstall((event) => {
         if (event.event === "Started") total = event.data.contentLength ?? 0;
         else if (event.event === "Progress") {
           done += event.data.chunkLength;
           setUpdate({ kind: "downloading", percent: total ? Math.min(100, Math.round((done / total) * 100)) : null });
-        } else setUpdate({ kind: "installing" });
+        } else {
+          setUpdate({ kind: "installing" });
+          setUpdateLabel("Installing…");
+        }
       });
     } catch (err) {
+      setUpdateLabel(null);
       setUpdate({ kind: "error", message: `Couldn't install the update: ${err}` });
     }
   };
@@ -261,31 +306,39 @@ function AboutSection() {
   const busy = update.kind === "checking" || update.kind === "downloading" || update.kind === "installing";
 
   return (
-    <Group>
-      <Row
-        label="Better Search"
-        description={
-          <>
-            {version ? `Version ${version}` : "Version"}
-            {status && <span className="block text-zinc-400">{status}</span>}
-          </>
-        }
-        error={update.kind === "error" ? update.message : null}
-      >
-        {update.kind === "available" ? (
-          <ActionButton variant="primary" onClick={() => install(update.update)}>
-            <DownloadSimpleIcon size={14} />
-            Update to {update.update.version}
-          </ActionButton>
-        ) : (
-          update.kind !== "unavailable" && (
-            <ActionButton disabled={busy} onClick={checkForUpdate}>
-              <ArrowClockwiseIcon size={14} className={cn(update.kind === "checking" && "motion-safe:animate-spin")} />
-              {update.kind === "checking" ? "Checking…" : "Check for updates"}
+    <>
+      <div className="py-2">
+        <UpdateFigure
+          state={update.kind === "unavailable" ? "idle" : update.kind}
+          percent={update.kind === "downloading" ? update.percent : null}
+        />
+      </div>
+      <Group>
+        <Row
+          label="Better Search"
+          description={
+            <>
+              {version ? `Version ${version}` : "Version"}
+              {status && <span className="block text-zinc-400">{status}</span>}
+            </>
+          }
+          error={update.kind === "error" ? update.message : null}
+        >
+          {update.kind === "available" ? (
+            <ActionButton variant="primary" onClick={() => install(update.update)}>
+              <DownloadSimpleIcon size={14} />
+              Update to {update.update.version}
             </ActionButton>
-          )
-        )}
-      </Row>
-    </Group>
+          ) : (
+            update.kind !== "unavailable" && (
+              <ActionButton disabled={busy} onClick={checkForUpdate}>
+                <ArrowClockwiseIcon size={14} className={cn(update.kind === "checking" && "motion-safe:animate-spin")} />
+                {update.kind === "checking" ? "Checking…" : "Check for updates"}
+              </ActionButton>
+            )
+          )}
+        </Row>
+      </Group>
+    </>
   );
 }

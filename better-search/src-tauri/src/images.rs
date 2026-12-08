@@ -5,7 +5,9 @@
 //!
 //! Off until the user turns it on, in the first-run screen or in settings.
 //! While on, the folders are checked for new and changed images when the app
-//! starts and every hour; each image is read once.
+//! starts and every hour; each image is read once. Between those, the file
+//! watcher reports each image it sees added or changed (`image_changed`), and
+//! those are read within seconds.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -27,13 +29,26 @@ const BATCH_TIME: Duration = Duration::from_secs(2);
 /// This many failures in a row, before anything was read, means the OCR
 /// itself is broken: stop rather than mark every image as read, empty.
 const GIVE_UP_AFTER: usize = 8;
+/// After the watcher reports an image, this long for the rest of its batch
+/// to arrive, so they're read in one go. Short: the watcher has already
+/// waited for the files to settle (settleTime in watcher.go) and reports a
+/// batch all at once.
+const QUEUE_DELAY: Duration = Duration::from_millis(200);
+/// More reported than this before they're read (a huge unzip): forget them
+/// and scan the folders instead.
+const MAX_QUEUED: usize = 5_000;
 
 #[derive(Default)]
 pub struct ImageIndex {
     running: AtomicBool,
     cancel: AtomicBool,
-    /// Settings changed while running: run again once done.
+    /// A full scan of the folders is wanted (start-up, the hourly check,
+    /// settings changed): done next by the running thread, or a new one.
     again: AtomicBool,
+    /// Images the watcher reported, to check and read.
+    queue: Mutex<Vec<String>>,
+    /// A `kick` is waiting out QUEUE_DELAY.
+    kick_soon: AtomicBool,
     progress: Mutex<Progress>,
 }
 
@@ -70,15 +85,53 @@ pub fn folders(app: &AppHandle, settings: &ImageSettings) -> Vec<String> {
         .collect()
 }
 
-/// Reads new and changed images in the background, if image indexing is on.
+/// Scans the folders for new and changed images and reads them, in the
+/// background, if image indexing is on.
 pub fn start(app: &AppHandle) {
     let settings = app.state::<SettingsState>().0.lock().unwrap().images.clone();
     if !settings.enabled {
         return;
     }
+    app.state::<ImageIndex>().again.store(true, Ordering::SeqCst);
+    kick(app);
+}
+
+/// The watcher saw an image file added or changed: read it soon, if it's in
+/// one of the folders (the backend checks, in images_check).
+pub fn image_changed(app: &AppHandle, path: String) {
+    if !app.state::<SettingsState>().0.lock().unwrap().images.enabled {
+        return;
+    }
+    let state = app.state::<ImageIndex>();
+    {
+        let mut queue = state.queue.lock().unwrap();
+        if queue.len() >= MAX_QUEUED {
+            queue.clear();
+            state.again.store(true, Ordering::SeqCst);
+            log::info!(
+                "Image text: more than {MAX_QUEUED} images changed at once, so checking the image folders \
+                 all in one go instead of one image at a time."
+            );
+        } else if !state.again.load(Ordering::SeqCst) {
+            queue.push(path);
+        }
+    }
+    if state.kick_soon.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(QUEUE_DELAY).await;
+        app.state::<ImageIndex>().kick_soon.store(false, Ordering::SeqCst);
+        kick(&app);
+    });
+}
+
+/// Starts the thread that does what's asked (a full scan, queued images),
+/// unless it's running already, in which case it gets to them before it ends.
+fn kick(app: &AppHandle) {
     let state = app.state::<ImageIndex>();
     if state.running.swap(true, Ordering::SeqCst) {
-        state.again.store(true, Ordering::SeqCst);
         return;
     }
     state.cancel.store(false, Ordering::SeqCst);
@@ -86,11 +139,21 @@ pub fn start(app: &AppHandle) {
     std::thread::spawn(move || {
         background_priority(true);
         loop {
-            run(&app);
             let state = app.state::<ImageIndex>();
-            if state.cancel.load(Ordering::SeqCst) || !state.again.swap(false, Ordering::SeqCst) {
+            if state.cancel.load(Ordering::SeqCst) {
                 break;
             }
+            if state.again.swap(false, Ordering::SeqCst) {
+                // A full scan finds the queued images too.
+                state.queue.lock().unwrap().clear();
+                run(&app, None);
+                continue;
+            }
+            let paths = std::mem::take(&mut *state.queue.lock().unwrap());
+            if paths.is_empty() {
+                break;
+            }
+            run(&app, Some(paths));
         }
         background_priority(false);
         let state = app.state::<ImageIndex>();
@@ -102,12 +165,21 @@ pub fn start(app: &AppHandle) {
         // What the OCR engine and the backend's writes used would otherwise
         // stay in memory until a window is next shown and hidden.
         crate::idle_if_hidden(&app);
+        // Asked for between the last look and `running` going false, when
+        // `kick` took it as running and left it to this thread.
+        let asked = state.again.load(Ordering::SeqCst) || !state.queue.lock().unwrap().is_empty();
+        if asked && !state.cancel.load(Ordering::SeqCst) {
+            kick(&app);
+        }
     });
 }
 
 /// Stops reading after the current image.
 pub fn stop(app: &AppHandle) {
-    app.state::<ImageIndex>().cancel.store(true, Ordering::SeqCst);
+    let state = app.state::<ImageIndex>();
+    state.cancel.store(true, Ordering::SeqCst);
+    state.again.store(false, Ordering::SeqCst);
+    state.queue.lock().unwrap().clear();
 }
 
 /// Settings were saved: start on turning on or changing the folders, stop
@@ -140,22 +212,36 @@ fn set_progress(app: &AppHandle, change: impl FnOnce(&mut Progress)) {
     let _ = app.emit("image-index-progress", p.clone());
 }
 
-fn run(app: &AppHandle) {
+/// Reads the images in the folders that are new or changed: all of them, or
+/// those of `paths` (reported by the watcher).
+fn run(app: &AppHandle, paths: Option<Vec<String>>) {
     let settings = app.state::<SettingsState>().0.lock().unwrap().images.clone();
     let folders = folders(app, &settings);
-    let pending: Vec<Image> = match call(app, serde_json::json!({ "type": "images_scan", "folders": folders })) {
+    let reported = paths.is_some();
+    let message = match paths {
+        None => serde_json::json!({ "type": "images_scan", "folders": folders }),
+        Some(paths) => serde_json::json!({ "type": "images_check", "folders": folders, "paths": paths }),
+    };
+    let pending: Vec<Image> = match call(app, message) {
         Ok(data) => serde_json::from_value(data["pending"].clone()).unwrap_or_default(),
         Err(e) => {
-            log::warn!("Image indexing: couldn't list the images: {e}");
+            log::warn!(
+                "Image text: couldn't list the images to read, so new images won't be searchable by their text \
+                 until the next check (within the hour). Details: {e}"
+            );
             set_progress(app, |p| p.error = Some(e));
             return;
         }
     };
+    if reported && pending.is_empty() {
+        return; // read already, or outside the folders: nothing to show
+    }
     set_progress(app, |p| *p = Progress { running: true, done: 0, total: pending.len(), error: None });
     if pending.is_empty() {
         return;
     }
-    log::info!("Image indexing: {} images to read", pending.len());
+    let why = if reported { "that the file watcher saw added or changed" } else { "found new or changed in the image folders" };
+    log::info!("Image text: reading the text in {} {why}.", images(pending.len()));
     let started = Instant::now();
 
     let com = com_init();
@@ -164,7 +250,7 @@ fn run(app: &AppHandle) {
             com_uninit();
         }
         let e = "Windows has no OCR language installed. Add a language with text recognition in Windows' language settings.".to_string();
-        log::warn!("Image indexing: {e}");
+        log::warn!("Image text: can't read images. {e}");
         set_progress(app, |p| p.error = Some(e));
         return;
     };
@@ -182,7 +268,11 @@ fn run(app: &AppHandle) {
                 true
             }
             Err(e) => {
-                log::warn!("Image indexing: couldn't save what was read: {e}");
+                log::warn!(
+                    "Image text: couldn't save the text read from {} images, so stopping; they'll be read again \
+                     at the next check. Details: {e}",
+                    batch.len()
+                );
                 false
             }
         }
@@ -201,7 +291,10 @@ fn run(app: &AppHandle) {
                 failed_in_a_row += 1;
                 if read == 0 && failed_in_a_row >= GIVE_UP_AFTER {
                     let e = format!("Windows' OCR couldn't read images ({e})");
-                    log::warn!("Image indexing: {e}");
+                    log::warn!(
+                        "Image text: stopped, because Windows' text recognition failed on the first {GIVE_UP_AFTER} \
+                         images in a row. Details: {e}"
+                    );
                     set_progress(app, |p| p.error = Some(e));
                     batch.clear();
                     break;
@@ -226,7 +319,25 @@ fn run(app: &AppHandle) {
     if com {
         com_uninit();
     }
-    log::info!("Image indexing: read {done} images in {:.1}s", started.elapsed().as_secs_f32());
+    let mut notes = Vec::new();
+    let skipped = done.saturating_sub(read);
+    if skipped > 0 {
+        notes.push(format!("{} couldn't be opened and were skipped", images(skipped)));
+    }
+    if app.state::<ImageIndex>().cancel.load(Ordering::SeqCst) {
+        notes.push("stopped early".to_string());
+    }
+    let notes = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join(", ")) };
+    log::info!(
+        "Image text: done, went through {} in {:.1}s{notes}.",
+        images(done),
+        started.elapsed().as_secs_f32()
+    );
+}
+
+/// "1 image", "2 images", for the log.
+fn images(n: usize) -> String {
+    if n == 1 { "1 image".into() } else { format!("{n} images") }
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);

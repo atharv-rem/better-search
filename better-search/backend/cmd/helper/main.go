@@ -42,14 +42,15 @@ func main() {
 	// sooner, so the heap stays small between searches.
 	debug.SetGCPercent(50)
 
-	log.Println("🚀 Better Search backend started successfully!")
+	log.Println("Search backend started.")
 
 	db, err := database.Open(*dbPath)
 	if err != nil {
-		log.Fatalf("ERROR: Failed to open database: %v", err)
+		log.Fatalf("ERROR: Couldn't open the search index at %s, so the search backend can't start and searches "+
+			"won't return files. Details: %v", *dbPath, err)
 	}
 	defer db.Close()
-	log.Printf("Using index at %s", *dbPath)
+	log.Printf("Using the search index at %s.", *dbPath)
 
 	out := ipc.NewWriter(os.Stdout)
 
@@ -59,7 +60,7 @@ func main() {
 
 	go func() {
 		<-sigChan
-		log.Println("👋 Shutting down backend cleanly...")
+		log.Println("Search backend asked to stop; closing the index and exiting.")
 		db.Close()
 		os.Exit(0)
 	}()
@@ -109,7 +110,7 @@ func main() {
 		}()
 	}
 
-	log.Println("Waiting for queries on Stdin...")
+	log.Println("Search backend ready for searches.")
 
 	// Read input from Stdin (sent by Tauri IPC)
 	scanner := bufio.NewScanner(os.Stdin)
@@ -151,7 +152,8 @@ func main() {
 			count, _ := db.FileCount()
 			cacheUsed, err := db.CacheUsed(context.Background())
 			if err != nil {
-				log.Printf("WARN: Failed to read the page cache size: %v", err)
+				log.Printf("WARN: Couldn't measure how much memory the search index's cache uses; the figure in Settings "+
+					"may be missing. Details: %v", err)
 			}
 			out.OK(req.ID, req.Type, nil, ipc.Status{
 				Indexing:   indexing.Load(),
@@ -161,17 +163,51 @@ func main() {
 				CacheLimit: database.CacheLimit,
 			})
 
+		case ipc.TypeExclusions:
+			out.OK(req.ID, req.Type, nil, map[string]any{
+				"names": indexer.DefaultExcludedDirs,
+				"paths": indexer.DefaultExcludedPaths,
+			})
+
 		case ipc.TypeTrim:
 			contents.Release()
 			pictures.Close()
 			db.Trim()
 			memory.Trim()
 
+		// Off the request loop: one pass over every file takes a few seconds.
+		case ipc.TypeStorage:
+			if indexing.Load() {
+				out.ErrorCode(req.ID, req.Type, ipc.CodeBusy, "indexing is running")
+				continue
+			}
+			go func(req ipc.Request) {
+				kinds, err := db.Storage(context.Background())
+				if err != nil {
+					out.Error(req.ID, req.Type, err.Error())
+					return
+				}
+				out.OK(req.ID, req.Type, nil, map[string]any{"kinds": kinds})
+			}(req)
+
 		// Off the request loop: walking the folders takes a moment, and
 		// searches keep coming meanwhile.
 		case ipc.TypeImagesScan:
 			go func(req ipc.Request) {
 				pending, err := pictures.Pending(context.Background(), req.Folders, excluded.skip)
+				if err != nil {
+					out.Error(req.ID, req.Type, err.Error())
+					return
+				}
+				if pending == nil {
+					pending = []images.Image{}
+				}
+				out.OK(req.ID, req.Type, nil, map[string]any{"pending": pending})
+			}(req)
+
+		case ipc.TypeImagesCheck:
+			go func(req ipc.Request) {
+				pending, err := pictures.Check(context.Background(), req.Folders, req.Paths, excluded.skip)
 				if err != nil {
 					out.Error(req.ID, req.Type, err.Error())
 					return
@@ -239,7 +275,7 @@ func main() {
 					out.OK("", ipc.EventIndexProgress, nil, p)
 				})
 				if err != nil {
-					log.Printf("ERROR: Indexing failed: %v", err)
+					log.Printf("ERROR: Rebuilding the search index failed. Details: %v", err)
 					code := ""
 					if database.IsDiskFull(err) {
 						code = ipc.CodeDiskFull
@@ -259,10 +295,10 @@ func main() {
 	}
 
 	if err := scanner.Err(); err != nil {
-		log.Printf("Error reading stdin: %v\n", err)
+		log.Printf("WARN: Lost the connection to the app, so the search backend is stopping. Details: %v", err)
 	}
 
-	log.Println("👋 Stdin closed. Shutting down backend...")
+	log.Println("Search backend stopping: the app closed its connection.")
 }
 
 // exclusions leaves out of the results what the user's settings exclude now:

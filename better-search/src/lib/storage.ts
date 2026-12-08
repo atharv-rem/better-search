@@ -27,6 +27,17 @@ export interface Drive {
 
 export const indexLocation = () => invoke<IndexLocation>("index_location");
 
+/** The space Better Search itself takes (`app_footprint` in storage.rs). */
+export interface Footprint {
+  /** The app, its helpers and the uninstaller. */
+  app_bytes: number;
+  index_bytes: number;
+  /** Settings, logs and the webview's caches. */
+  data_bytes: number;
+}
+
+export const appFootprint = () => invoke<Footprint>("app_footprint");
+
 /** Moves the index files to `drive` and restarts the backend on them. Rejects
  *  with a message to show. */
 export function moveIndex(drive: string): Promise<IndexLocation> {

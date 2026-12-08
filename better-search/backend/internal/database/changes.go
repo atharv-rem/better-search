@@ -29,6 +29,35 @@ func (d *DB) Stale() bool {
 	return n == 1
 }
 
+// Bookmark is how far through a drive's NTFS change journal the index is
+// known to be current: the journal's id (a new journal means a new id) and
+// the USN up to which its changes are in the index. False when the watcher
+// hasn't recorded one for the drive yet.
+func (d *DB) Bookmark(serial uint64) (journal uint64, usn int64, ok bool, err error) {
+	v, ok, err := d.meta(bookmarkKey(serial))
+	if err != nil || !ok {
+		return 0, 0, false, err
+	}
+	id, n, found := strings.Cut(v, ":")
+	if !found {
+		return 0, 0, false, nil
+	}
+	if journal, err = strconv.ParseUint(id, 16, 64); err != nil {
+		return 0, 0, false, nil
+	}
+	if usn, err = strconv.ParseInt(n, 10, 64); err != nil {
+		return 0, 0, false, nil
+	}
+	return journal, usn, true, nil
+}
+
+// SetBookmark records a drive's Bookmark.
+func (d *DB) SetBookmark(serial, journal uint64, usn int64) error {
+	return d.setMeta(d.sql, bookmarkKey(serial), strconv.FormatUint(journal, 16)+":"+strconv.FormatInt(usn, 10))
+}
+
+func bookmarkKey(serial uint64) string { return "usn_bookmark:" + strconv.FormatUint(serial, 16) }
+
 // Changes applies single-file additions, updates and removals, as reported by
 // the filesystem watcher, in one transaction.
 type Changes struct {

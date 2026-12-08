@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { ArcBands } from "@/components/arc-bands";
 import { MilestoneRail, type MilestoneStep } from "@/components/milestone-rail";
 import { panelShadow } from "@/lib/surface-classes";
+import { Logo, Wordmark } from "@/lib/brand";
 
 type Step =
   | { kind: "allow"; message?: string }
@@ -242,9 +243,9 @@ export function OnboardingWindow() {
         <ArcBands />
 
         <header data-tauri-drag-region className="flex shrink-0 px-8 pt-8">
-          <div className="pointer-events-none flex items-center gap-2">
-            <img src="/logo.svg" alt="" className="size-3.5 invert" />
-            <span className="font-pixel text-[12px] leading-none">better-search</span>
+          <div className="pointer-events-none flex items-center gap-1.5">
+            <Logo className="size-2.5 text-white" />
+            <Wordmark className="h-2.5 w-auto text-white" />
           </div>
         </header>
 

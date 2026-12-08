@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { cn } from "@/lib/utils";
 import { fontWeights } from "@/lib/font-weight";
 import { useShape } from "@/lib/shape-context";
@@ -122,9 +124,74 @@ interface ResultRowProps {
   onOpen: (result: SearchResult, reveal: boolean) => void;
 }
 
+/** Px the pointer moves with the button held before a press becomes a drag,
+ *  so a slightly shaky click still opens the file. */
+const DRAG_THRESHOLD_PX = 6;
+
+/** The file's Windows icon as a PNG data: URL, the image the cursor carries
+ *  while dragging. Empty when Windows has none: the drag still happens, with
+ *  only the cursor. */
+async function dragImage(path: string) {
+  try {
+    const buffer = await invoke<ArrayBuffer>("file_icon", { path });
+    if (!buffer.byteLength) return "";
+    const blob = new Blob([buffer], { type: "image/png" });
+    return await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+      reader.onerror = () => resolve("");
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return "";
+  }
+}
+
+/** Drags a file or folder out of the search onto another app (an upload box,
+ *  a mail, Explorer), as a copy: the same as dragging it from Explorer. The
+ *  drag is Windows' own, which the webview can't start for a real file. The
+ *  search may close mid-drag if the app under the cursor takes focus; the
+ *  drag carries on without it. */
+function useDragOut(result: SearchResult) {
+  // Set once a press has turned into a drag, so the click that ends it
+  // doesn't open the file too.
+  const dragged = useRef(false);
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    dragged.current = false;
+    // Apps are "shell:AppsFolder\…" addresses, not files to hand over.
+    if (e.button !== 0 || result.type === "app") return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    // Asked for now, so it's usually ready by the time the pointer has moved.
+    const icon = dragImage(result.path);
+
+    const stop = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (!(ev.buttons & 1)) return stop();
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < DRAG_THRESHOLD_PX) return;
+      stop();
+      dragged.current = true;
+      icon
+        .then((image) => startDrag({ item: [result.path], icon: image, mode: "copy" }))
+        .catch((err) => console.error("Couldn't drag the file:", err));
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  };
+
+  return { dragged, onPointerDown };
+}
+
 function ResultRow({ result, index, active, registerItem, onOpen }: ResultRowProps) {
   const ref = useRef<HTMLDivElement>(null);
   useRegisterFluidHoverItem(registerItem, index, ref);
+  const { dragged, onPointerDown } = useDragOut(result);
 
   return (
     <div
@@ -133,7 +200,14 @@ function ResultRow({ result, index, active, registerItem, onOpen }: ResultRowPro
       role="option"
       aria-selected={active}
       title={result.path}
-      onClick={(e) => onOpen(result, e.ctrlKey)}
+      onPointerDown={onPointerDown}
+      onClick={(e) => {
+        if (dragged.current) {
+          dragged.current = false;
+          return;
+        }
+        onOpen(result, e.ctrlKey);
+      }}
       className="relative flex h-9 shrink-0 cursor-pointer items-center gap-2 px-2"
     >
       <FileIcon result={result} size={18} />
