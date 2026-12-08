@@ -18,6 +18,10 @@ const (
 	TypeStatus  = "status"  // index state
 	TypeReindex = "reindex" // rebuild the whole index; shows the UAC prompt
 	TypeTrim    = "trim"    // the app's windows are hidden: free memory until the next request; no reply
+	TypeStorage = "storage" // the indexed files' sizes by kind, as data.kinds
+	// The folders always left out of the index, as data.names (skipped
+	// anywhere) and data.paths (from a drive's root, "*" any one folder).
+	TypeExclusions = "exclusions"
 
 	// Text in images (images.db), read by the shell with Windows' OCR.
 	TypeImagesScan   = "images_scan"   // {folders}: the images to read, as data.pending; forgets ones gone

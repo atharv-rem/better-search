@@ -28,7 +28,7 @@ const (
 
 var (
 	errNoJournal = errors.New("the drive has no change journal")
-	errBehind    = errors.New("the change journal no longer goes back to the bookmark")
+	errBehind    = errors.New("the change journal was already cleared past the point the watcher had read up to")
 )
 
 // journal is an open volume's change journal.

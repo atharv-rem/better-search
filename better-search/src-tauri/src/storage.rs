@@ -112,6 +112,76 @@ pub fn index_location(app: AppHandle, state: State<'_, SettingsState>) -> Result
     location(&app, &settings)
 }
 
+/// The space Better Search itself takes, for the Indexing page's storage card.
+#[derive(Serialize)]
+pub struct Footprint {
+    /// The program: the app, its helpers and the uninstaller.
+    app_bytes: u64,
+    index_bytes: u64,
+    /// Settings, logs and the webview's caches.
+    data_bytes: u64,
+}
+
+fn folder_bytes(dir: &Path, skip: &[PathBuf]) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    entries
+        .flatten()
+        .map(|e| {
+            let path = e.path();
+            if skip.contains(&path) {
+                return 0;
+            }
+            match e.file_type() {
+                Ok(t) if t.is_dir() => folder_bytes(&path, skip),
+                Ok(t) if t.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
+                _ => 0,
+            }
+        })
+        .sum()
+}
+
+#[tauri::command]
+pub async fn app_footprint(app: AppHandle) -> Result<Footprint, String> {
+    let settings = app.state::<SettingsState>().0.lock().unwrap().clone();
+    let index = index_dir(&app, &settings)?;
+    let paths = app.path();
+    let mut data_dirs: Vec<PathBuf> = [paths.app_local_data_dir(), paths.app_data_dir(), paths.app_log_dir()]
+        .into_iter()
+        .flatten()
+        .collect();
+    // The log folder is inside the local data one: count it once.
+    data_dirs.sort();
+    data_dirs.dedup();
+    let data_dirs: Vec<PathBuf> = data_dirs.iter().filter(|d| !data_dirs.iter().any(|o| o != *d && d.starts_with(o))).cloned().collect();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        // Only the program's own files: in development the exe's folder holds
+        // the whole build.
+        let app_bytes = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf))
+            .and_then(|dir| std::fs::read_dir(dir).ok())
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|e| {
+                        let name = e.file_name().to_string_lossy().to_lowercase();
+                        (name.starts_with("better-search") && name.ends_with(".exe")) || name == "uninstall.exe"
+                    })
+                    .filter_map(|e| e.metadata().ok())
+                    .map(|m| m.len())
+                    .sum()
+            })
+            .unwrap_or(0);
+        let index_files: Vec<PathBuf> = ["index.db", "index.db-wal", "index.db-shm"].iter().map(|f| index.join(f)).collect();
+        let index_bytes = index_files.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum();
+        let data_bytes = data_dirs.iter().map(|d| folder_bytes(d, &index_files)).sum();
+        Footprint { app_bytes, index_bytes, data_bytes }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// Moves the index to `drive` ("D:"): to `INDEX_FOLDER` at its root, or back
 /// to the default folder for the default drive. The helper and the watcher
 /// are stopped while the files are copied, and started again on the new path.
@@ -241,7 +311,7 @@ fn remember_for_uninstall(folder: &str) {
         hkcu.create_subkey(UNINSTALL_KEY).and_then(|(key, _)| key.set_value("IndexFolder", &folder))
     };
     if let Err(e) = result {
-        log::warn!("Couldn't record the index folder for the uninstaller: {e}");
+        log::warn!("Couldn't tell the uninstaller where the index is, so uninstalling may leave the index folder behind. Details: {e}");
     }
 }
 

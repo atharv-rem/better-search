@@ -19,6 +19,17 @@ export interface SearchResult {
   app_id?: string;
 }
 
+export type StorageKindId = "apps" | "documents" | "images" | "videos" | "audio" | "code" | "archives" | "system" | "other";
+
+/** One kind of file in the index (backend's database/storage.go). */
+export interface StorageKind {
+  kind: StorageKindId;
+  bytes: number;
+  count: number;
+  largest: string;
+  largest_bytes: number;
+}
+
 export interface IndexStatus {
   indexing: boolean;
   indexed_at: number;
@@ -118,6 +129,19 @@ export const backend = {
 
   async status(): Promise<IndexStatus> {
     return (await request("status")).data as IndexStatus;
+  },
+
+  /** The indexed files' sizes by kind, with each kind's count and largest
+   *  file. Rejects with code "busy" while indexing. */
+  async storage(): Promise<StorageKind[]> {
+    return ((await request("storage")).data as { kinds: StorageKind[] }).kinds ?? [];
+  },
+
+  /** The folders the indexer always leaves out: names skipped anywhere, and
+   *  paths from a drive's root where "*" stands for any one folder. */
+  async exclusions(): Promise<{ names: string[]; paths: string[] }> {
+    const data = (await request("exclusions")).data as { names?: string[]; paths?: string[] };
+    return { names: data.names ?? [], paths: data.paths ?? [] };
   },
 
   /** Records the open for ranking. */

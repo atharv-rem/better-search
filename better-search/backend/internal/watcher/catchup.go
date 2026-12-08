@@ -67,7 +67,8 @@ func (w *watcher) scanFolders(drive string) error {
 	c := &catcher{db: db, ix: w.ix.Load(), stop: stop}
 	err = c.dir(drive+`\`, root, mtime)
 	if err == nil {
-		log.Printf("Catch-up %s: checked %d folders, %d had changes, in %v", drive, c.folders, c.changed, time.Since(start).Round(time.Millisecond))
+		log.Printf("Caught up on drive %s by checking %d folders: %d had changes, now in the index (took %v).",
+			drive, c.folders, c.changed, time.Since(start).Round(time.Millisecond))
 	}
 	return err
 }

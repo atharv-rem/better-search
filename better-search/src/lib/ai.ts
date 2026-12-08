@@ -18,7 +18,8 @@ import lmStudioLogo from "@/assets/logos/lmstudio.svg";
 /** Keep in step with `PROVIDERS` in ai.rs. `env` is the variable a .env file
  *  keeps its key in; `model` is what's used until the user picks one (empty:
  *  the first the provider lists). `free`: has a free tier; `local`: runs on
- *  this machine, without a key. `logo` is bundled, never fetched. */
+ *  this machine, without a key. `logo` is bundled, never fetched; `mono`: it's
+ *  drawn in black only, so it's inverted on a dark tile. */
 export const AI_PROVIDERS = [
   {
     id: "google",
@@ -41,6 +42,7 @@ export const AI_PROVIDERS = [
     free: true,
     local: false,
     logo: groqLogo,
+    mono: true,
   },
   {
     id: "openrouter",
@@ -52,6 +54,7 @@ export const AI_PROVIDERS = [
     free: true,
     local: false,
     logo: openRouterLogo,
+    mono: true,
   },
   {
     id: "github",
@@ -63,6 +66,7 @@ export const AI_PROVIDERS = [
     free: true,
     local: false,
     logo: githubLogo,
+    mono: true,
   },
   {
     id: "openai",
@@ -74,6 +78,7 @@ export const AI_PROVIDERS = [
     free: false,
     local: false,
     logo: openAiLogo,
+    mono: true,
   },
   {
     id: "anthropic",
@@ -118,6 +123,7 @@ export const AI_PROVIDERS = [
     free: true,
     local: true,
     logo: ollamaLogo,
+    mono: true,
   },
   {
     id: "lmstudio",
@@ -129,6 +135,7 @@ export const AI_PROVIDERS = [
     free: true,
     local: true,
     logo: lmStudioLogo,
+    mono: true,
   },
 ] as const;
 

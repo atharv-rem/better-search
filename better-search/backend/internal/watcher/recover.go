@@ -56,7 +56,8 @@ func (w *watcher) track(drive string) *driveState {
 	if j, err := openJournal(drive); err == nil {
 		ds.j = j
 	} else {
-		log.Printf("WARN: %s: no change journal (%v): missed changes are found by checking folders", drive, err)
+		log.Printf("WARN: Drive %s has no change journal Better Search can read, so changes made while it wasn't running "+
+			"will be found by checking every folder instead (slower). Details: %v", drive, err)
 	}
 	w.mu.Lock()
 	w.drives[drive] = ds
@@ -110,17 +111,21 @@ func (w *watcher) recover(drive string, afterLoss bool) {
 	if ds.j != nil {
 		to, records, paths, err := w.readJournal(drive, ds)
 		if err == nil {
-			log.Printf("Catch-up %s: %d changes in the change journal, %d paths to check, in %v",
-				drive, records, len(paths), time.Since(start).Round(time.Millisecond))
+			log.Printf("Caught up on drive %s from its change journal: %d changes %s, %d files and folders to update in the index (took %v).",
+				drive, records, since(afterLoss), len(paths), time.Since(start).Round(time.Millisecond))
 			w.queue(drive, paths, to, lostBefore)
 			return
 		}
 		if errors.Is(err, errNoBookmark) {
-			log.Printf("Catch-up %s: no bookmark in the change journal yet, checking folders", drive)
+			log.Printf("Drive %s: the watcher hasn't saved its place in the change journal yet (normal the first time), "+
+				"so checking every folder for changes %s instead.", drive, since(afterLoss))
 		} else {
-			log.Printf("WARN: Catch-up %s: can't use the change journal (%v), checking folders", drive, err)
+			log.Printf("WARN: Couldn't read drive %s's change journal, so checking every folder for changes %s instead (slower). Details: %v",
+				drive, since(afterLoss), err)
 			gap = gap || errors.Is(err, errBehind)
 		}
+	} else {
+		log.Printf("Checking every folder on drive %s for changes %s.", drive, since(afterLoss))
 	}
 
 	// Where the journal stands before the scan: from here on, it has it all.
@@ -128,19 +133,35 @@ func (w *watcher) recover(drive string, afterLoss bool) {
 	err := w.scanFolders(drive)
 	switch {
 	case errors.Is(err, errStopCatchUp):
-		log.Printf("Catch-up %s: stopped, a full index is running", drive)
+		log.Printf("Stopped checking drive %s for missed changes: the index is being rebuilt, which picks them up anyway.", drive)
 		return // the full index brings everything in; stays blocked until a recovery runs
 	case err != nil:
-		log.Printf("WARN: Catch-up %s: %v", drive, err)
+		log.Printf("WARN: Couldn't finish checking drive %s for missed changes, so some recent changes there may not show "+
+			"in search until the index is rebuilt (Settings > Indexing > Rebuild index). Details: %v", drive, err)
 		return
 	}
 	if gap {
-		if db, err := database.Open(w.dbPath); err == nil {
-			db.MarkStale()
+		log.Printf("WARN: Some changes on drive %s may have been missed (Windows reported too many at once, or cleared its "+
+			"change journal first), so the index is marked as possibly out of date. Rebuilding it (Settings > Indexing > "+
+			"Rebuild index) makes it fully current.", drive)
+		db, err := database.Open(w.dbPath)
+		if err == nil {
+			err = db.MarkStale()
 			db.Close()
+		}
+		if err != nil {
+			log.Printf("WARN: Couldn't mark the index as possibly out of date. Details: %v", err)
 		}
 	}
 	w.queue(drive, nil, to, lostBefore)
+}
+
+// since says, for the log, which changes a recovery is after.
+func since(afterLoss bool) string {
+	if afterLoss {
+		return "missed while it was busy"
+	}
+	return "made while Better Search wasn't running"
 }
 
 // readJournal lists the paths changed on the drive since its bookmark: for
@@ -258,7 +279,8 @@ func (w *watcher) advance(db *database.DB, now, asked map[string]mark) {
 	w.mu.Unlock()
 	for _, s := range saves {
 		if err := db.SetBookmark(s.serial, s.m.journal, s.m.usn); err != nil {
-			log.Printf("WARN: Save change journal bookmark: %v", err)
+			log.Printf("WARN: Couldn't save the watcher's place in a drive's change journal, so the next time Better Search "+
+				"starts it may check every folder for missed changes instead (slower). Details: %v", err)
 		}
 	}
 }

@@ -2,24 +2,53 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
-  ArrowsClockwiseIcon,
-  FileImageIcon,
-  FolderIcon,
-  FolderOpenIcon,
-  HardDriveIcon,
-  PlusIcon,
-  TrashIcon,
-  XIcon,
-} from "@/lib/phosphor";
+  CrossNavIcon,
+  FolderNavIcon,
+  FolderOpenNavIcon,
+  HardDriveNavIcon,
+  KIND_ICONS,
+  RefreshNavIcon,
+  TrashNavIcon,
+} from "@/lib/nav-icons";
+import { PlusIcon } from "@/lib/phosphor";
 import { backend, BackendError, type IndexProgress, type IndexStatus } from "@/lib/backend";
 import type { Settings } from "@/lib/settings";
 import { deleteImageIndex, useImageIndex } from "@/lib/images";
 import { diskSize, indexLocation, moveIndex, type Drive, type IndexLocation } from "@/lib/storage";
-import { ActionButton, Group, Row, Select, Switch } from "@/settings/controls";
+import { cn } from "@/lib/utils";
+import { ActionButton, Card, Row, Select, Switch, Tile } from "@/settings/controls";
 import { keepOpenWhile } from "@/settings/keep-open";
-import { ServerRack, type RackUnit } from "@/settings/server-rack";
+import { StorageCard, type IndexLine } from "@/settings/storage-card";
 
 type Save = (change: (s: Settings) => Settings) => Promise<string | null>;
+
+/** A folder path as people read it: its name, and where it sits ("Home › OneDrive").
+ *  The user's own folder (C:\Users\<name>) reads as Home. */
+function folderParts(path: string): { name: string; where: string } {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const cut = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
+  if (cut < 0) return { name: trimmed || path, where: "" }; // a drive, like D:
+  const parent = trimmed.slice(0, cut);
+  const home = /^[a-z]:[\\/]users[\\/][^\\/]+/i;
+  let trail = parent.replace(home, "").split(/[\\/]/).filter(Boolean);
+  if (trail.length > 3) trail = [trail[0], "…", ...trail.slice(-2)];
+  if (home.test(parent)) trail.unshift("Home");
+  return { name: trimmed.slice(cut + 1), where: trail.join(" › ") };
+}
+
+/** A folder row's label: the folder's name, its full path on hover, and an optional tag. */
+function FolderLabel({ path, tag }: { path: string; tag?: string }) {
+  return (
+    <span title={path} className="flex min-w-0 items-center gap-1.5">
+      <span className="truncate">{folderParts(path).name}</span>
+      {tag && (
+        <span className="shrink-0 rounded-full bg-white/[0.06] px-1.5 py-px text-[10px] leading-3.5 font-medium text-zinc-400">{tag}</span>
+      )}
+    </span>
+  );
+}
+
+const isPath = (f: string) => /[\\/]/.test(f);
 
 type RebuildState =
   | { kind: "idle"; message?: string }
@@ -40,11 +69,6 @@ function timeAgo(unixSeconds: number) {
     if (Math.abs(seconds) >= size) return relativeTime.format(Math.round(seconds / size), unit);
   }
   return "just now";
-}
-
-/** In 1024s, like Explorer and the index location's "free on" line. */
-function gigabytes(bytes: number) {
-  return `${Math.round(bytes / 2 ** 30).toLocaleString()} GB`;
 }
 
 /** In 1024s, like Explorer shows file sizes. */
@@ -99,7 +123,7 @@ export function IndexingSection({ settings, save }: { settings: Settings; save: 
           refreshStatus().catch(() => {});
         } else setRebuild({ kind: "error", message: e.code === "disk_full" ? DISK_FULL : e.error });
       }),
-    [refreshStatus]
+    [refreshStatus],
   );
 
   const startRebuild = async () => {
@@ -120,8 +144,7 @@ export function IndexingSection({ settings, save }: { settings: Settings; save: 
     }
   };
 
-  const setIndexing = (change: Partial<Settings["indexing"]>) =>
-    save((s) => ({ ...s, indexing: { ...s.indexing, ...change } }));
+  const setIndexing = (change: Partial<Settings["indexing"]>) => save((s) => ({ ...s, indexing: { ...s.indexing, ...change } }));
 
   const busy = rebuild.kind === "asking" || rebuild.kind === "indexing";
   const included = (drives ?? []).filter((d) => d.ntfs && !indexing.excluded_drives.includes(d.letter));
@@ -129,69 +152,49 @@ export function IndexingSection({ settings, save }: { settings: Settings; save: 
   const reading = rebuild.kind === "indexing" ? rebuild.progress : undefined;
   const pct = reading && reading.total > 0 ? Math.min(100, Math.round((reading.done / reading.total) * 100)) : null;
 
-  const controller: RackUnit = {
-    lit: true,
-    lamp: busy ? "busy" : status && status.indexed_at > 0 ? "on" : "off",
-    title:
-      status === null ? "Reading the index…" : status.indexed_at === 0 ? "Not indexed yet" : `${status.file_count.toLocaleString()} items`,
-    detail: reading
-      ? `${reading.phase === "reading" ? "Reading" : "Saving"} ${reading.drive}`
-      : rebuild.kind === "asking"
-        ? "Waiting for permission…"
-        : changed
-          ? "Rebuild to apply your changes"
-          : status && status.indexed_at > 0
-            ? `Last indexed ${timeAgo(status.indexed_at)}`
-            : undefined,
+  const indexLine: IndexLine = {
+    busy,
     warn: changed && !busy,
     fraction: pct === null ? undefined : pct / 100,
+    text: reading
+      ? `${reading.phase === "reading" ? "Reading" : "Saving"} ${reading.drive}${pct === null ? "…" : ` ${pct}%`}`
+      : rebuild.kind === "asking"
+        ? "Waiting for permission…"
+        : status === null
+          ? "Reading the index…"
+          : changed && !busy
+            ? "Rebuild the index to apply your changes."
+            : status.indexed_at === 0
+              ? "Not indexed yet."
+              : `${status.file_count.toLocaleString()} items, indexed ${timeAgo(status.indexed_at)}.`,
   };
-
-  const driveUnits: RackUnit[] = (drives ?? []).map((d) => {
-    const on = d.ntfs && !indexing.excluded_drives.includes(d.letter);
-    const reads = reading?.drive.toUpperCase().startsWith(d.letter.toUpperCase());
-    return {
-      lamp: !on ? "off" : reads ? "busy" : "on",
-      title: `${d.letter} ${d.label || "Local Disk"}`,
-      // Only what the drive's state changes: space while it's indexed, why not otherwise.
-      detail: !d.ntfs ? "Not NTFS" : !on ? "Excluded" : `${gigabytes(d.free_bytes)} free of ${gigabytes(d.total_bytes)}`,
-      fraction: d.total_bytes > 0 ? 1 - d.free_bytes / d.total_bytes : 0,
-    };
-  });
-  const top = [controller, ...driveUnits];
-
-  const bottom: RackUnit[] = [
-    {
-      lamp: "none",
-      title: "Index database",
-      detail: location ? `${fileSize(location.index_bytes)} on ${location.drive}` : "…",
-    },
-    {
-      lamp: "none",
-      title: "Database cache",
-      detail: status ? `${fileSize(status.cache_bytes)} of ${fileSize(status.cache_limit)}` : "…",
-      fraction: status && status.cache_limit > 0 ? Math.min(1, status.cache_bytes / status.cache_limit) : 0,
-    },
-  ];
 
   return (
     <>
-      <ServerRack top={top} bottom={bottom} indexing={rebuild.kind === "indexing"} />
+      <StorageCard drives={included} index={indexLine} refreshKey={status?.indexed_at ?? 0} indexing={rebuild.kind === "indexing"} />
 
-      <Group footer="Rebuilding asks Windows for administrator permission, to read each drive's file list directly.">
+      <Card title="Index" aside={status && status.indexed_at > 0 ? `Built ${timeAgo(status.indexed_at)}` : null}>
         <Row
-          icon={<ArrowsClockwiseIcon size={18} className={busy ? "motion-safe:animate-spin" : undefined} />}
+          icon={
+            <Tile tone={busy ? "busy" : changed ? "warn" : undefined}>
+              <RefreshNavIcon size={16} className={busy ? "motion-safe:animate-spin" : undefined} />
+            </Tile>
+          }
           label="Rebuild index"
           description={
             rebuild.kind === "asking" ? (
               "Waiting for permission…"
+            ) : reading ? (
+              <Progress fraction={pct === null ? null : pct / 100} text={indexLine.text} />
             ) : changed && !busy ? (
               // Search leaves out what's excluded straight away (helper's
               // exclusions); what's included again needs reading in.
               <span className="text-amber-300/90">
                 Rebuild the index to apply your changes. What you excluded is already left out of results.
               </span>
-            ) : undefined
+            ) : (
+              "Reads every drive's file list again, from scratch."
+            )
           }
           error={rebuild.kind === "error" ? `Indexing failed: ${rebuild.message}` : rebuild.kind === "idle" ? rebuild.message : null}
         >
@@ -199,11 +202,10 @@ export function IndexingSection({ settings, save }: { settings: Settings; save: 
             {busy ? "Indexing…" : "Rebuild index"}
           </ActionButton>
         </Row>
-      </Group>
+        <IndexDrive location={location} drives={drives} busy={busy} onMoved={setLocation} />
+      </Card>
 
-      <IndexDrive location={location} drives={drives} busy={busy} onMoved={setLocation} />
-
-      <Group title="Drives to index" footer="Only NTFS drives can be indexed.">
+      <Card title="Drives" aside={drives && drives.length > 0 ? `${included.length} of ${drives.length} indexed` : null}>
         {drives === null ? (
           <Row label="Finding drives…" />
         ) : drives.length === 0 ? (
@@ -211,8 +213,39 @@ export function IndexingSection({ settings, save }: { settings: Settings; save: 
         ) : (
           drives.map((d) => {
             const on = d.ntfs && !indexing.excluded_drives.includes(d.letter);
+            const used = d.total_bytes - d.free_bytes;
             return (
-              <Row key={d.letter} icon={<HardDriveIcon size={18} />} label={`${d.label || "Local Disk"} (${d.letter})`}>
+              <Row
+                key={d.letter}
+                icon={
+                  <Tile tone={on ? "on" : undefined}>
+                    <HardDriveNavIcon size={16} />
+                  </Tile>
+                }
+                label={
+                  <span className="flex items-baseline gap-1.5">
+                    {d.label || "Local Disk"}
+                    <span className="text-[11px] text-zinc-500">{d.letter}</span>
+                  </span>
+                }
+                description={
+                  d.ntfs ? (
+                    <span className="flex items-center gap-2.5">
+                      <span className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-white/[0.08]">
+                        <span
+                          className={cn("block h-full rounded-full transition-colors", on ? "bg-zinc-300" : "bg-zinc-600")}
+                          style={{ width: `${d.total_bytes > 0 ? (used / d.total_bytes) * 100 : 0}%` }}
+                        />
+                      </span>
+                      <span className="tabular-nums">
+                        {diskSize(d.free_bytes)} free of {diskSize(d.total_bytes)}
+                      </span>
+                    </span>
+                  ) : (
+                    "Not NTFS, so it can't be indexed."
+                  )
+                }
+              >
                 <Switch
                   checked={on}
                   // At least one drive stays: there'd be nothing to search.
@@ -230,12 +263,9 @@ export function IndexingSection({ settings, save }: { settings: Settings; save: 
             );
           })
         )}
-      </Group>
+      </Card>
 
-      <ExcludedFolders
-        folders={indexing.excluded_folders}
-        onChange={(excluded_folders) => setIndexing({ excluded_folders })}
-      />
+      <ExcludedFolders folders={indexing.excluded_folders} onChange={(excluded_folders) => setIndexing({ excluded_folders })} />
 
       <ImageIndexing settings={settings} save={save} />
     </>
@@ -243,6 +273,22 @@ export function IndexingSection({ settings, save }: { settings: Settings; save: 
 }
 
 const DISK_FULL = "There isn't enough free space on the index's drive. Free some up, or keep the index on another drive.";
+
+/** A slim progress bar with its text. No fraction: the total isn't known yet. */
+function Progress({ fraction, text }: { fraction: number | null; text: string }) {
+  return (
+    <span className="flex items-center gap-2.5">
+      <span className="relative h-1 w-24 shrink-0 overflow-hidden rounded-full bg-white/[0.08]">
+        {fraction === null ? (
+          <span className="absolute inset-y-0 w-1/3 rounded-full bg-sky-400 motion-safe:animate-pulse" />
+        ) : (
+          <span className="block h-full rounded-full bg-sky-400 transition-[width] duration-300" style={{ width: `${fraction * 100}%` }} />
+        )}
+      </span>
+      <span className="truncate text-sky-300/90 tabular-nums">{text}</span>
+    </span>
+  );
+}
 
 /** Which drive the index file is kept on. It covers every drive either way. */
 function IndexDrive({
@@ -274,40 +320,39 @@ function IndexDrive({
 
   const short = location !== null && location.free_bytes < location.needed_bytes;
   return (
-    <Group
-      title="Index location"
-      footer="Where the index file is kept. Move it to a drive with more free space if this one is filling up; it still searches every drive."
-    >
-      <Row
-        icon={<HardDriveIcon size={18} />}
-        label={location ? location.folder : "…"}
-        description={
-          location &&
-          (short ? (
-            <span className="text-amber-300/90">
-              {location.drive} has {diskSize(location.free_bytes)} free. Rebuilding needs about {diskSize(location.needed_bytes)}.
-            </span>
-          ) : (
-            `${diskSize(location.free_bytes)} free on ${location.drive}`
-          ))
-        }
-        error={error}
-      >
-        {location && drives && !busy && !moving ? (
-          <Select
-            label="Drive for the index"
-            value={location.drive}
-            options={drives.map((d) => ({
-              value: d.letter,
-              label: `${d.letter}${d.letter === location.default_drive ? " (default)" : ""} · ${diskSize(d.free_bytes)} free`,
-            }))}
-            onChange={move}
-          />
+    <Row
+      icon={
+        <Tile tone={short ? "warn" : undefined}>
+          <FolderNavIcon size={16} />
+        </Tile>
+      }
+      label={location ? <FolderLabel path={location.folder} tag="Index file" /> : "…"}
+      description={
+        location &&
+        (short ? (
+          <span className="text-amber-300/90">
+            {location.drive} has {diskSize(location.free_bytes)} free. Rebuilding needs about {diskSize(location.needed_bytes)}.
+          </span>
         ) : (
-          <ActionButton disabled>{moving ? "Moving…" : (location?.drive ?? "…")}</ActionButton>
-        )}
-      </Row>
-    </Group>
+          `${folderParts(location.folder).where || location.drive} · ${diskSize(location.free_bytes)} free on ${location.drive}`
+        ))
+      }
+      error={error}
+    >
+      {location && drives && !busy && !moving ? (
+        <Select
+          label="Drive for the index"
+          value={location.drive}
+          options={drives.map((d) => ({
+            value: d.letter,
+            label: `${d.letter}${d.letter === location.default_drive ? " (default)" : ""} · ${diskSize(d.free_bytes)} free`,
+          }))}
+          onChange={move}
+        />
+      ) : (
+        <ActionButton disabled>{moving ? "Moving…" : (location?.drive ?? "…")}</ActionButton>
+      )}
+    </Row>
   );
 }
 
@@ -329,20 +374,29 @@ function ExcludedFolders({ folders, onChange }: { folders: string[]; onChange: (
 
   const browse = async () => {
     const picked = await keepOpenWhile(
-      openDialog({ directory: true, multiple: false, title: "Choose a folder not to index" }).catch(() => null)
+      openDialog({ directory: true, multiple: false, title: "Choose a folder not to index" }).catch(() => null),
     );
     if (typeof picked === "string") add(picked);
   };
 
   return (
-    <Group
+    <Card
       title="Excluded folders"
-      footer="A full path skips that folder. A name, like build, skips every folder with that name. Caches, build output and system folders are always skipped."
+      aside={folders.length > 0 ? `${folders.length} of yours` : undefined}
     >
       {folders.map((f) => (
-        <Row key={f} icon={<FolderIcon size={18} />} label={f} description={/[\\/]/.test(f) ? undefined : "Every folder with this name"}>
+        <Row
+          key={f}
+          icon={
+            <Tile>
+              <FolderNavIcon size={16} />
+            </Tile>
+          }
+          label={isPath(f) ? <FolderLabel path={f} /> : f}
+          description={isPath(f) ? folderParts(f).where || undefined : "Every folder with this name"}
+        >
           <ActionButton aria-label={`Stop excluding ${f}`} title="Remove" onClick={() => onChange(folders.filter((x) => x !== f))}>
-            <XIcon size={14} />
+            <CrossNavIcon size={14} />
           </ActionButton>
         </Row>
       ))}
@@ -364,7 +418,7 @@ function ExcludedFolders({ folders, onChange }: { folders: string[]; onChange: (
         error={error}
       >
         <ActionButton onClick={browse}>
-          <FolderOpenIcon size={14} />
+          <FolderOpenNavIcon size={14} />
           Browse
         </ActionButton>
         <ActionButton variant="primary" disabled={!draft.trim()} onClick={() => add(draft)}>
@@ -372,7 +426,70 @@ function ExcludedFolders({ folders, onChange }: { folders: string[]; onChange: (
           Add
         </ActionButton>
       </Row>
-    </Group>
+      <BuiltInExclusions />
+    </Card>
+  );
+}
+
+/** A built-in exclusion path as people read it: the user's folder as Home, "*" as any. */
+function readableRule(path: string) {
+  const parts = path.split("\\");
+  if (parts[0].toLowerCase() === "users" && parts[1] === "*") parts.splice(0, 2, "Home");
+  return parts.map((p) => (p === "*" ? "any" : p)).join(" › ");
+}
+
+/** The folders the indexer always leaves out, asked of the backend so the list
+ *  is the one it uses. Hidden if the backend can't say (an older helper). */
+function BuiltInExclusions() {
+  const [list, setList] = useState<{ names: string[]; paths: string[] } | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    backend
+      .exclusions()
+      .then(setList)
+      .catch(() => setList(null));
+  }, []);
+  if (!list) return null;
+
+  // Rust's "target" is skipped only next to a Cargo.toml (indexer/filter.go), so it isn't in the list.
+  const names = [...list.names, "target (in Rust projects)"];
+  return (
+    <>
+      <Row
+        icon={
+          <Tile>
+            <FolderNavIcon size={16} />
+          </Tile>
+        }
+        label="Always left out"
+        description={`${names.length + list.paths.length} folders: caches, build output, package stores and Windows' own`}
+      >
+        <ActionButton aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          {open ? "Hide" : "Show"}
+        </ActionButton>
+      </Row>
+      {open && (
+        <div className="flex flex-col gap-3.5 px-3.5 py-3.5">
+          <ExclusionGroup title="Any folder with these names" items={names} />
+          <ExclusionGroup title="These folders" items={list.paths.map(readableRule)} />
+        </div>
+      )}
+    </>
+  );
+}
+
+function ExclusionGroup({ title, items }: { title: string; items: string[] }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <span className="text-[11px] leading-4 font-medium text-zinc-400">{title}</span>
+      <ul className="flex flex-wrap gap-1.5">
+        {items.map((item) => (
+          <li key={item} className="rounded-md bg-white/[0.05] px-1.5 py-0.5 text-[11px] leading-4 text-zinc-300 ring-1 ring-white/[0.05] ring-inset">
+            {item}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -397,7 +514,7 @@ export function ImageIndexing({ settings, save }: { settings: Settings; save: Sa
   const setFolders = (folders: string[]) => setImages({ folders });
   const addFolder = async () => {
     const picked = await keepOpenWhile(
-      openDialog({ directory: true, multiple: false, title: "Choose a folder whose images to read" }).catch(() => null)
+      openDialog({ directory: true, multiple: false, title: "Choose a folder whose images to read" }).catch(() => null),
     );
     if (typeof picked !== "string" || !status) return;
     if (status.folders.some((f) => f.toLowerCase() === picked.toLowerCase())) return;
@@ -430,15 +547,18 @@ export function ImageIndexing({ settings, save }: { settings: Settings; save: Sa
         ? `${stored.images.toLocaleString()} images read, ${stored.with_text.toLocaleString()} with text · ${fileSize(stored.bytes)}`
         : "Starting…";
 
+  const fraction = progress?.running && progress.total > 0 ? progress.done / progress.total : null;
+
   return (
-    <Group
-      title="Text in images"
-      footer="Windows' own text recognition, on this computer. The text is kept apart from the search index, so deleting it doesn't touch your file search."
-    >
+    <Card title="Text in images" aside={stored?.exists ? `${fileSize(stored.bytes)} stored` : null}>
       <Row
-        icon={<FileImageIcon size={18} className={progress?.running ? "motion-safe:animate-pulse" : undefined} />}
+        icon={
+          <Tile tone={progress?.running ? "busy" : enabled ? "on" : undefined}>
+            <KIND_ICONS.images size={16} />
+          </Tile>
+        }
         label="Index text in images"
-        description={description}
+        description={enabled && progress?.running ? <Progress fraction={fraction} text={description} /> : description}
         error={error ?? progress?.error ?? null}
       >
         <Switch checked={enabled} label="Index text in images" onChange={(on) => setImages({ enabled: on })} />
@@ -446,34 +566,50 @@ export function ImageIndexing({ settings, save }: { settings: Settings; save: Sa
 
       {enabled &&
         status?.folders.map((f) => (
-          <Row key={f} icon={<FolderIcon size={18} />} label={f} description={status.default_folders ? "Default folder" : undefined}>
+          <Row
+            key={f}
+            icon={
+              <Tile>
+                <FolderNavIcon size={16} />
+              </Tile>
+            }
+            label={<FolderLabel path={f} tag={status.default_folders ? "Default" : undefined} />}
+            description={folderParts(f).where || undefined}
+          >
             <ActionButton
               aria-label={`Stop reading images in ${f}`}
               title="Remove"
               disabled={status.folders.length === 1}
               onClick={() => setFolders(status.folders.filter((x) => x !== f))}
             >
-              <XIcon size={14} />
+              <CrossNavIcon size={14} />
             </ActionButton>
           </Row>
         ))}
       {enabled && (
-        <Row label="Add a folder" description="Its images are read too, subfolders included.">
+        <Row
+          icon={
+            <Tile>
+              <FolderOpenNavIcon size={16} />
+            </Tile>
+          }
+          label="Add a folder"
+          description="Its images are read too, subfolders included."
+        >
           {status && !status.default_folders && (
             <ActionButton onClick={() => setFolders([])}>
-              <ArrowsClockwiseIcon size={14} />
+              <RefreshNavIcon size={14} />
               Use default folders
             </ActionButton>
           )}
           <ActionButton onClick={addFolder}>
-            <FolderOpenIcon size={14} />
+            <FolderOpenNavIcon size={14} />
             Browse
           </ActionButton>
         </Row>
       )}
 
       <Row
-        icon={<TrashIcon size={18} />}
         label="Delete image index"
         description={
           confirming
@@ -489,9 +625,10 @@ export function ImageIndexing({ settings, save }: { settings: Settings; save: Sa
           </ActionButton>
         )}
         <ActionButton variant="danger" disabled={deleting || (!stored?.exists && !enabled)} onClick={remove}>
-          {deleting ? "Deleting…" : confirming ? "Delete" : "Delete…"}
+          <TrashNavIcon size={14} />
+          {deleting ? "Deleting…" : "Delete"}
         </ActionButton>
       </Row>
-    </Group>
+    </Card>
   );
 }

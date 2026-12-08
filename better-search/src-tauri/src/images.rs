@@ -108,6 +108,10 @@ pub fn image_changed(app: &AppHandle, path: String) {
         if queue.len() >= MAX_QUEUED {
             queue.clear();
             state.again.store(true, Ordering::SeqCst);
+            log::info!(
+                "Image text: more than {MAX_QUEUED} images changed at once, so checking the image folders \
+                 all in one go instead of one image at a time."
+            );
         } else if !state.again.load(Ordering::SeqCst) {
             queue.push(path);
         }
@@ -221,7 +225,10 @@ fn run(app: &AppHandle, paths: Option<Vec<String>>) {
     let pending: Vec<Image> = match call(app, message) {
         Ok(data) => serde_json::from_value(data["pending"].clone()).unwrap_or_default(),
         Err(e) => {
-            log::warn!("Image indexing: couldn't list the images: {e}");
+            log::warn!(
+                "Image text: couldn't list the images to read, so new images won't be searchable by their text \
+                 until the next check (within the hour). Details: {e}"
+            );
             set_progress(app, |p| p.error = Some(e));
             return;
         }
@@ -233,7 +240,8 @@ fn run(app: &AppHandle, paths: Option<Vec<String>>) {
     if pending.is_empty() {
         return;
     }
-    log::info!("Image indexing: {} images to read", pending.len());
+    let why = if reported { "that the file watcher saw added or changed" } else { "found new or changed in the image folders" };
+    log::info!("Image text: reading the text in {} {why}.", images(pending.len()));
     let started = Instant::now();
 
     let com = com_init();
@@ -242,7 +250,7 @@ fn run(app: &AppHandle, paths: Option<Vec<String>>) {
             com_uninit();
         }
         let e = "Windows has no OCR language installed. Add a language with text recognition in Windows' language settings.".to_string();
-        log::warn!("Image indexing: {e}");
+        log::warn!("Image text: can't read images. {e}");
         set_progress(app, |p| p.error = Some(e));
         return;
     };
@@ -260,7 +268,11 @@ fn run(app: &AppHandle, paths: Option<Vec<String>>) {
                 true
             }
             Err(e) => {
-                log::warn!("Image indexing: couldn't save what was read: {e}");
+                log::warn!(
+                    "Image text: couldn't save the text read from {} images, so stopping; they'll be read again \
+                     at the next check. Details: {e}",
+                    batch.len()
+                );
                 false
             }
         }
@@ -279,7 +291,10 @@ fn run(app: &AppHandle, paths: Option<Vec<String>>) {
                 failed_in_a_row += 1;
                 if read == 0 && failed_in_a_row >= GIVE_UP_AFTER {
                     let e = format!("Windows' OCR couldn't read images ({e})");
-                    log::warn!("Image indexing: {e}");
+                    log::warn!(
+                        "Image text: stopped, because Windows' text recognition failed on the first {GIVE_UP_AFTER} \
+                         images in a row. Details: {e}"
+                    );
                     set_progress(app, |p| p.error = Some(e));
                     batch.clear();
                     break;
@@ -304,7 +319,25 @@ fn run(app: &AppHandle, paths: Option<Vec<String>>) {
     if com {
         com_uninit();
     }
-    log::info!("Image indexing: read {done} images in {:.1}s", started.elapsed().as_secs_f32());
+    let mut notes = Vec::new();
+    let skipped = done.saturating_sub(read);
+    if skipped > 0 {
+        notes.push(format!("{} couldn't be opened and were skipped", images(skipped)));
+    }
+    if app.state::<ImageIndex>().cancel.load(Ordering::SeqCst) {
+        notes.push("stopped early".to_string());
+    }
+    let notes = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join(", ")) };
+    log::info!(
+        "Image text: done, went through {} in {:.1}s{notes}.",
+        images(done),
+        started.elapsed().as_secs_f32()
+    );
+}
+
+/// "1 image", "2 images", for the log.
+fn images(n: usize) -> String {
+    if n == 1 { "1 image".into() } else { format!("{n} images") }
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);

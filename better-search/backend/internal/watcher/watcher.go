@@ -95,7 +95,7 @@ func Run(dbPath, settingsPath string) int {
 	lock, err := windows.CreateFile(lockName, windows.GENERIC_WRITE, 0, nil, windows.CREATE_ALWAYS,
 		windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_DELETE_ON_CLOSE, 0)
 	if err != nil {
-		log.Printf("Another watcher is already running: %v", err)
+		log.Printf("Another copy of the file watcher is already running, so this one is exiting. Details: %v", err)
 		return 0
 	}
 	defer windows.CloseHandle(lock)
@@ -113,7 +113,8 @@ func Run(dbPath, settingsPath string) int {
 
 	drives, err := indexer.FixedDrives()
 	if err != nil {
-		log.Printf("ERROR: List drives: %v", err)
+		log.Printf("ERROR: Couldn't list the drives to watch, so the file watcher stopped: new, changed and deleted files "+
+			"won't show in search until Better Search is restarted. Details: %v", err)
 		return 1
 	}
 	var wg sync.WaitGroup
@@ -186,11 +187,12 @@ func (w *watcher) readChanges(drive string, volume int64) {
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
 		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
 	if err != nil {
-		log.Printf("ERROR: Watch %s: %v", drive, err)
+		log.Printf("ERROR: Couldn't start watching drive %s for file changes; trying again in %v. Until then, changes "+
+			"there won't show in search. Details: %v", drive, retryTime, err)
 		return
 	}
 	defer windows.CloseHandle(h)
-	log.Printf("Watching %s", drive)
+	log.Printf("Watching drive %s for file changes.", drive)
 
 	// Windows holds events only while a read is waiting or until its buffer
 	// fills: going through them happens on another goroutine, so the next
@@ -214,12 +216,14 @@ func (w *watcher) readChanges(drive string, volume int64) {
 		var n uint32
 		err := windows.ReadDirectoryChanges(h, &buf[0], uint32(len(buf)), true, notifyMask, &n, nil, 0)
 		if errors.Is(err, windows.ERROR_NOTIFY_ENUM_DIR) || (err == nil && n == 0) {
-			log.Printf("WARN: Watch %s: too many changes at once, some were missed", drive)
+			log.Printf("WARN: So many files changed on drive %s at once that Windows couldn't report them all; "+
+				"the watcher will check for the ones it missed once things calm down.", drive)
 			w.markOverflow(drive)
 			continue
 		}
 		if err != nil {
-			log.Printf("ERROR: Watch %s: %v", drive, err)
+			log.Printf("ERROR: Stopped watching drive %s for file changes after an error; trying again in %v. "+
+				"Details: %v", drive, retryTime, err)
 			return
 		}
 		reads <- append([]byte(nil), buf[:n]...)
@@ -305,7 +309,7 @@ func (w *watcher) recheck() {
 	w.recheckDrives = nil
 	w.mu.Unlock()
 	for d := range drives {
-		log.Printf("Checking %s for changes missed while it was busy", d)
+		log.Printf("Drive %s has calmed down: checking it for the changes that were missed.", d)
 		go w.recover(d, true)
 	}
 }
@@ -376,7 +380,8 @@ func (w *watcher) flush() {
 		err = w.openDB()
 	}
 	if err != nil {
-		log.Printf("WARN: Apply changes: %v", err)
+		log.Printf("WARN: Couldn't save %d changed files and folders to the index; trying again in %v. Details: %v",
+			len(paths), retryTime, err)
 		w.closeDB() // opened again for the retry, in case it was the connection
 		retry()
 	} else {

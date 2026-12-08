@@ -422,7 +422,10 @@ fn record_search(app: &AppHandle, provider: &str, usd: Option<f64>) {
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|_| std::fs::write(&path, serde_json::to_string_pretty(&tallies).unwrap_or_default()));
     if let Err(e) = saved {
-        tauri_plugin_log::log::warn!("Couldn't save {}: {e}", path.display());
+        tauri_plugin_log::log::warn!(
+            "Couldn't save this month's web search count to {}, so the usage shown in Settings may be off. Details: {e}",
+            path.display()
+        );
     }
 }
 

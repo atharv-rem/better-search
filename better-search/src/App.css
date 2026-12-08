@@ -12,17 +12,8 @@
   font-display: swap;
 }
 
-@font-face {
-  font-family: "Geist Pixel Square";
-  src: url("./assets/GeistPixel-Square.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-
 @theme {
   --font-inter: "Inter Tight", system-ui, sans-serif;
-  --font-pixel: "Geist Pixel Square", "Inter Tight", system-ui, sans-serif;
 }
 
 @layer base {

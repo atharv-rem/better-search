@@ -1,14 +1,16 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { ArrowCounterClockwiseIcon } from "@/lib/phosphor";
 import {
-  AppWindowIcon,
-  ArrowCounterClockwiseIcon,
-  ArrowSquareOutIcon,
-  FileMagnifyingGlassIcon,
-  GlobeIcon,
-  LinkIcon,
-  MagnifyingGlassIcon,
-} from "@/lib/phosphor";
+  ArrowOutNavIcon,
+  AskNavIcon,
+  CalculatorNavIcon,
+  FileSearchNavIcon,
+  GlobeNavIcon,
+  LinkNavIcon,
+  MagnifierNavIcon,
+  SnapNavIcon,
+} from "@/lib/nav-icons";
 import { DEFAULT_AI_TRIGGER, DEFAULT_CONTENT_TRIGGER, DEFAULT_WEB_TRIGGER, type Settings } from "@/lib/settings";
 import { ActionButton, Group, Keys, keysOf, Row } from "@/settings/controls";
 
@@ -40,19 +42,16 @@ export function ShortcutsSection({ settings, save }: { settings: Settings; save:
 
   return (
     <>
-      <Group title="Anywhere in Windows" footer="Change the search's shortcut in General.">
-        <Row label="Search files" description="Opens and closes the search." icon={<MagnifyingGlassIcon size={18} />}>
+      <Group>
+        <Row label="Search files" description="Opens and closes the search." icon={<MagnifierNavIcon size={18} />}>
           <Keys keys={keysOf(settings.shortcut)} />
         </Row>
-        <Row label="Snap windows" description="Arranges your open windows into a layout." icon={<AppWindowIcon size={18} />}>
+        <Row label="Snap windows" description="Arranges your open windows into a layout." icon={<SnapNavIcon size={18} />}>
           <Keys keys={keysOf(SNAP_SHORTCUT)} />
         </Row>
       </Group>
 
-      <Group
-        title="Typed in the search bar"
-        footer="Type it at the start of a search, then your question. The search bar's hint changes to match."
-      >
+      <Group>
         <TriggerRow
           label="Web search"
           what="the web search"
@@ -60,7 +59,7 @@ export function ShortcutsSection({ settings, save }: { settings: Settings; save:
           fallback={DEFAULT_WEB_TRIGGER}
           example="cats"
           does="to search the web"
-          icon={<GlobeIcon size={18} />}
+          icon={<GlobeNavIcon size={18} />}
           save={(next) => save((s) => ({ ...s, web: { ...s.web, trigger: next } }))}
         />
         <TriggerRow
@@ -70,7 +69,7 @@ export function ShortcutsSection({ settings, save }: { settings: Settings; save:
           fallback={DEFAULT_CONTENT_TRIGGER}
           example="tax notes"
           does="to find files with those words inside, using Windows Search's index"
-          icon={<FileMagnifyingGlassIcon size={18} />}
+          icon={<FileSearchNavIcon size={18} />}
           save={(next) => save((s) => ({ ...s, search: { ...s.search, content_trigger: next } }))}
         >
           <ActionButton
@@ -78,7 +77,7 @@ export function ShortcutsSection({ settings, save }: { settings: Settings; save:
             title="Choose the folders Windows Search reads"
             onClick={() => invoke("open_indexing_options").catch((err) => console.error("Failed to open indexing options:", err))}
           >
-            <ArrowSquareOutIcon size={14} />
+            <ArrowOutNavIcon size={14} />
             Indexed folders
           </ActionButton>
         </TriggerRow>
@@ -89,7 +88,7 @@ export function ShortcutsSection({ settings, save }: { settings: Settings; save:
           fallback={DEFAULT_AI_TRIGGER}
           example="why is the sky blue"
           does="and press Enter to ask the AI chosen in API keys"
-          icon={<span className="flex size-[18px] items-center justify-center text-[15px] leading-none font-medium">?</span>}
+          icon={<AskNavIcon size={18} />}
           save={(next) => save((s) => ({ ...s, ai: { ...s.ai, trigger: next } }))}
         />
         <Row
@@ -100,7 +99,7 @@ export function ShortcutsSection({ settings, save }: { settings: Settings; save:
               answer.
             </>
           }
-          icon={<span className="flex size-[18px] items-center justify-center text-[15px] leading-none font-medium">=</span>}
+          icon={<CalculatorNavIcon size={18} />}
         />
         <Row
           label="Websites"
@@ -109,15 +108,15 @@ export function ShortcutsSection({ settings, save }: { settings: Settings; save:
               Type an address, like <Example>github.com</Example>, to open it in your browser.
             </>
           }
-          icon={<LinkIcon size={18} />}
+          icon={<LinkNavIcon size={18} />}
         />
       </Group>
 
-      <Group title="In the search">
+      <Group>
         <BindingList bindings={searchKeys} />
       </Group>
 
-      <Group title="In snap mode">
+      <Group>
         <BindingList bindings={SNAP_KEYS} />
       </Group>
     </>
