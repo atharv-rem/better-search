@@ -57,6 +57,11 @@ var extensions = map[string]bool{
 	".tif": true, ".tiff": true, ".webp": true, ".heic": true,
 }
 
+// IsImage reports whether path has an extension the store reads.
+func IsImage(path string) bool {
+	return extensions[strings.ToLower(filepath.Ext(path))]
+}
+
 const (
 	// Smaller is an icon or a thumbnail, with no text worth reading.
 	minSize = 4 << 10
@@ -195,7 +200,7 @@ func (s *Store) Pending(ctx context.Context, folders []string, skip Skip) ([]Ima
 				}
 				return nil
 			}
-			if !extensions[strings.ToLower(filepath.Ext(path))] || seen[path] || (skip != nil && skip(path, false)) {
+			if !IsImage(path) || seen[path] || (skip != nil && skip(path, false)) {
 				return nil
 			}
 			info, err := d.Info()
@@ -227,6 +232,84 @@ func (s *Store) Pending(ctx context.Context, folders []string, skip Skip) ([]Ima
 	return pending, nil
 }
 
+// Check is Pending for a few paths rather than whole folders: those of
+// paths that are images in one of folders, not left out, and not read yet or
+// changed since, newest first. It's for the images the file watcher saw
+// arrive, so they're read in seconds rather than at the next full scan. A
+// path's case is taken from its folder's entry in folders, as Pending's walk
+// would have it, so one image isn't stored twice.
+func (s *Store) Check(ctx context.Context, folders, paths []string, skip Skip) ([]Image, error) {
+	db, err := s.open(true)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var pending []Image
+	for _, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		p = within(folders, filepath.Clean(p))
+		key := strings.ToLower(p)
+		if p == "" || seen[key] || !IsImage(p) || skippedOnTheWay(p, folders, skip) {
+			continue
+		}
+		seen[key] = true
+		info, err := os.Lstat(p)
+		if err != nil || !info.Mode().IsRegular() || info.Size() < minSize || info.Size() > maxSize || cloudInfo(info) {
+			continue
+		}
+		img := Image{Path: p, MTime: info.ModTime().Unix(), Size: info.Size()}
+		var m, z int64
+		switch err := db.QueryRowContext(ctx, `SELECT mtime, size FROM images WHERE path = ?`, p).Scan(&m, &z); {
+		case err == nil && m == img.MTime && z == img.Size:
+			continue // read already, unchanged since
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
+			return nil, err
+		}
+		pending = append(pending, img)
+	}
+	sort.Slice(pending, func(i, j int) bool { return pending[i].MTime > pending[j].MTime })
+	return pending, nil
+}
+
+// within returns path spelled with the folder of folders it's in (Windows
+// paths ignore case), or "" when it's in none of them.
+func within(folders []string, path string) string {
+	for _, f := range folders {
+		f = filepath.Clean(f)
+		if len(path) > len(f) && strings.EqualFold(path[:len(f)], f) &&
+			(os.IsPathSeparator(path[len(f)]) || os.IsPathSeparator(f[len(f)-1])) {
+			return f + path[len(f):]
+		}
+	}
+	return ""
+}
+
+// skippedOnTheWay reports whether Pending's walk would leave path out: the
+// file itself, or a folder between its root in folders and it.
+func skippedOnTheWay(path string, folders []string, skip Skip) bool {
+	if skip == nil {
+		return false
+	}
+	if skip(path, false) {
+		return true
+	}
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		for _, f := range folders {
+			if strings.EqualFold(filepath.Clean(f), dir) {
+				return false // the root itself is never skipped, as in Pending
+			}
+		}
+		if skip(dir, true) {
+			return true
+		}
+		if filepath.Dir(dir) == dir {
+			return false
+		}
+	}
+}
+
 func deletePaths(ctx context.Context, db *sql.DB, paths []any) error {
 	for len(paths) > 0 {
 		n := min(len(paths), 500)
@@ -242,9 +325,10 @@ func deletePaths(ctx context.Context, db *sql.DB, paths []any) error {
 // cloud reports whether a file or folder only lives in the cloud.
 func cloud(d fs.DirEntry) bool {
 	info, err := d.Info()
-	if err != nil {
-		return false
-	}
+	return err == nil && cloudInfo(info)
+}
+
+func cloudInfo(info fs.FileInfo) bool {
 	a, ok := info.Sys().(*syscall.Win32FileAttributeData)
 	return ok && a.FileAttributes&cloudOnly != 0
 }

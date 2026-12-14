@@ -225,7 +225,7 @@ fn place_all(placements: Vec<Placement>, (left, top, width, height): (f64, f64, 
             };
             let id = launch(&opened, &taken);
             if id.is_none() {
-                log::warn!("{} showed no window to snap", opened.name());
+                log::warn!("Snap: no window from {} appeared in time, so its zone was left empty.", opened.name());
             }
             taken.extend(id);
             id
@@ -253,7 +253,7 @@ fn place_all(placements: Vec<Placement>, (left, top, width, height): (f64, f64, 
             continue;
         }
         if let Err(e) = unsafe { place(hwnd, x, y, w, h) } {
-            log::warn!("Couldn't snap a window: {e}");
+            log::warn!("Snap: couldn't move a window into its zone. Details: {e}");
         }
     }
     // Allowed: this app had the last input (the Enter that chose the layout).
@@ -276,7 +276,7 @@ fn place_all(placements: Vec<Placement>, (left, top, width, height): (f64, f64, 
         for &(hwnd, (x, y, w, h), _) in &launched {
             if unsafe { IsWindow(Some(hwnd)) }.as_bool() && !unsafe { in_place(hwnd, x, y, w, h) } {
                 if let Err(e) = unsafe { place(hwnd, x, y, w, h) } {
-                    log::warn!("Couldn't snap a window: {e}");
+                    log::warn!("Snap: couldn't move a window into its zone. Details: {e}");
                 }
             }
         }
@@ -356,7 +356,7 @@ fn launch(opened: &Opened, taken: &[isize]) -> Option<isize> {
     let started = unsafe { ShellExecuteW(None, w!("open"), PCWSTR(target.as_ptr()), None, None, SW_SHOWNORMAL) };
     // Anything above 32 is success.
     if started.0 as isize <= 32 {
-        log::warn!("Couldn't open {}", opened.name());
+        log::warn!("Snap: Windows couldn't open {}.", opened.name());
         return None;
     }
 
@@ -397,7 +397,7 @@ pub async fn installed_apps() -> Vec<InstalledApp> {
         unsafe {
             let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
             let apps = list_apps().unwrap_or_else(|e| {
-                log::warn!("Couldn't list the installed apps: {e}");
+                log::warn!("Snap: couldn't list the installed apps, so they won't show when typing in Snap. Details: {e}");
                 Vec::new()
             });
             if com {

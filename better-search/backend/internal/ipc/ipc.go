@@ -18,9 +18,14 @@ const (
 	TypeStatus  = "status"  // index state
 	TypeReindex = "reindex" // rebuild the whole index; shows the UAC prompt
 	TypeTrim    = "trim"    // the app's windows are hidden: free memory until the next request; no reply
+	TypeStorage = "storage" // the indexed files' sizes by kind, as data.kinds
+	// The folders always left out of the index, as data.names (skipped
+	// anywhere) and data.paths (from a drive's root, "*" any one folder).
+	TypeExclusions = "exclusions"
 
 	// Text in images (images.db), read by the shell with Windows' OCR.
 	TypeImagesScan   = "images_scan"   // {folders}: the images to read, as data.pending; forgets ones gone
+	TypeImagesCheck  = "images_check"  // {folders, paths}: those of paths to read, as data.pending
 	TypeImagesAdd    = "images_add"    // {images}: store what was read
 	TypeImagesStatus = "images_status" // what's stored, as data
 	TypeImagesDelete = "images_delete" // delete images.db
@@ -50,7 +55,8 @@ type Request struct {
 	FileID int64  `json:"file_id,omitempty"`
 
 	WithImages bool           `json:"with_images,omitempty"` // content: include images' text (image indexing is on)
-	Folders    []string       `json:"folders,omitempty"`     // images_scan
+	Folders    []string       `json:"folders,omitempty"`     // images_scan, images_check
+	Paths      []string       `json:"paths,omitempty"`       // images_check
 	Images     []images.Image `json:"images,omitempty"`      // images_add
 }
 

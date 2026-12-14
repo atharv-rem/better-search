@@ -53,7 +53,8 @@ func seed(t *testing.T, db *database.DB, dir string) *applier {
 	return nil
 }
 
-func apply(t *testing.T, db *database.DB, ix *indexer.Indexer, paths ...string) {
+// apply applies one batch and returns the images it would report.
+func apply(t *testing.T, db *database.DB, ix *indexer.Indexer, paths ...string) []string {
 	t.Helper()
 	ch, err := db.BeginChanges()
 	if err != nil {
@@ -68,6 +69,7 @@ func apply(t *testing.T, db *database.DB, ix *indexer.Indexer, paths ...string) 
 	if err := ch.Commit(); err != nil {
 		t.Fatal(err)
 	}
+	return a.images
 }
 
 func has(t *testing.T, db *database.DB, path string) bool {
@@ -291,5 +293,42 @@ func TestRecordReuseRepairsLoop(t *testing.T) {
 	}
 	if p, err := db.Path(database.File{ParentID: id(assets), Name: "logo.png"}); err != nil || p != logo {
 		t.Fatalf("path = %q, %v; want %q", p, err, logo)
+	}
+}
+
+func TestReportsImages(t *testing.T) {
+	dir, err := filepath.Abs(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := database.Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	seed(t, db, dir)
+	ix := indexer.New(nil, nil, nil, nil)
+
+	// A downloaded image, and a file that isn't one.
+	shot := filepath.Join(dir, "Screenshot.PNG")
+	os.WriteFile(shot, []byte("png"), 0o644)
+	os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("hi"), 0o644)
+	if got := apply(t, db, ix, shot, filepath.Join(dir, "notes.txt")); len(got) != 1 || got[0] != shot {
+		t.Fatalf("reported %v, want only %s", got, shot)
+	}
+
+	// An unzipped folder: the images inside it, which get no events of
+	// their own once the folder's is seen.
+	album := filepath.Join(dir, "album")
+	os.MkdirAll(filepath.Join(album, "day1"), 0o755)
+	os.WriteFile(filepath.Join(album, "day1", "board.jpg"), []byte("jpg"), 0o644)
+	if got := apply(t, db, ix, album); len(got) != 1 || got[0] != filepath.Join(album, "day1", "board.jpg") {
+		t.Fatalf("reported %v from a new folder", got)
+	}
+
+	// Gone: nothing to read.
+	os.Remove(shot)
+	if got := apply(t, db, ix, shot); len(got) != 0 {
+		t.Fatalf("reported %v for a deleted image", got)
 	}
 }

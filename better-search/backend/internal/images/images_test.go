@@ -125,3 +125,48 @@ func TestDelete(t *testing.T) {
 		t.Errorf("found after delete: %v", got)
 	}
 }
+
+func TestCheck(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	notes := filepath.Join(dir, "Notes")
+	quiz := filepath.Join(notes, "quiz.png")
+	image(t, quiz)
+	image(t, filepath.Join(notes, "node_modules", "logo.png"))
+	image(t, filepath.Join(dir, "elsewhere", "shot.png"))
+	os.WriteFile(filepath.Join(notes, "tiny.png"), []byte{1, 2}, 0o644)
+	os.WriteFile(filepath.Join(notes, "notes.txt"), bytes.Repeat([]byte{1}, minSize+1), 0o644)
+	skip := func(p string, isDir bool) bool { return isDir && filepath.Base(p) == "node_modules" }
+
+	s := New(filepath.Join(dir, "images.db"))
+	defer s.Close()
+	reported := []string{
+		strings.ToUpper(notes) + `\quiz.png`, // the folder's case may differ from the list's
+		quiz,                                 // reported twice
+		filepath.Join(notes, "node_modules", "logo.png"),
+		filepath.Join(dir, "elsewhere", "shot.png"),
+		filepath.Join(notes, "tiny.png"),
+		filepath.Join(notes, "notes.txt"),
+		filepath.Join(notes, "gone.png"),
+	}
+	pending, err := s.Check(ctx, []string{notes}, reported, skip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || !strings.HasPrefix(pending[0].Path, notes) || !strings.EqualFold(pending[0].Path, quiz) {
+		t.Fatalf("pending: %+v", pending)
+	}
+
+	if err := s.Add(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := s.Check(ctx, []string{notes}, []string{quiz}, skip); err != nil || len(again) != 0 {
+		t.Fatalf("read already, unchanged: %+v, %v", again, err)
+	}
+
+	later := time.Now().Add(time.Minute)
+	os.Chtimes(quiz, later, later)
+	if again, err := s.Check(ctx, []string{notes}, []string{quiz}, skip); err != nil || len(again) != 1 {
+		t.Fatalf("changed since: %+v, %v", again, err)
+	}
+}

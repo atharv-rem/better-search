@@ -11,11 +11,41 @@ import { cn } from "@/lib/utils";
 // The settings page's building blocks, in the search bar's look: white on
 // black, 12-13px type, hairline rings instead of borders.
 
-/** A titled box of rows, divided by hairlines. */
-export function Group({ title, footer, children }: { title?: string; footer?: ReactNode; children: ReactNode }) {
+/** A titled card in the storage card's look: a header, then its rows. */
+export function Card({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="flex flex-col rounded-xl bg-[#0c0c0c] ring-1 ring-white/[0.07]">
+      <header className="flex h-10 items-center justify-between gap-3 border-b border-white/[0.06] px-3.5">
+        <h3 className="text-[12px] leading-4 font-medium text-white">{title}</h3>
+        {aside && <span className="truncate text-[11px] leading-4 text-zinc-500 tabular-nums">{aside}</span>}
+      </header>
+      <div className="flex flex-col divide-y divide-white/[0.06]">{children}</div>
+    </section>
+  );
+}
+
+/** A row's icon on a small raised tile, tinted by its state. */
+export function Tile({ tone, children }: { tone?: "on" | "busy" | "warn" | "danger"; children: ReactNode }) {
+  return (
+    <span
+      className={cn(
+        "grid size-8 place-items-center rounded-lg ring-1 ring-inset transition-colors",
+        tone === "on" && "bg-emerald-400/[0.08] text-emerald-300 ring-emerald-400/20",
+        tone === "busy" && "bg-sky-400/[0.08] text-sky-300 ring-sky-400/20",
+        tone === "warn" && "bg-amber-400/[0.08] text-amber-300 ring-amber-400/20",
+        tone === "danger" && "bg-red-500/[0.08] text-red-400 ring-red-500/20",
+        !tone && "bg-white/[0.04] text-zinc-300 ring-white/[0.06]",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** A box of rows, divided by hairlines. */
+export function Group({ footer, children }: { footer?: ReactNode; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
-      {title && <h2 className="px-1 text-[11px] leading-4 font-medium text-zinc-500">{title}</h2>}
       <div className="flex flex-col divide-y divide-white/[0.06] rounded-xl bg-[#0c0c0c] ring-1 ring-white/[0.07]">
         {children}
       </div>

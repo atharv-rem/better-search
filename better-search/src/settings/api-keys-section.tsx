@@ -2,14 +2,13 @@ import { type ClipboardEvent, type ReactNode, useEffect, useMemo, useRef, useSta
 import { invoke } from "@tauri-apps/api/core";
 import {
   ArrowCounterClockwiseIcon,
-  ArrowSquareOutIcon,
   CheckIcon,
-  ClipboardTextIcon,
   EyeIcon,
   EyeSlashIcon,
   GlobeIcon,
   TrashIcon,
 } from "@/lib/phosphor";
+import { ArrowOutNavIcon, ClipboardNavIcon } from "@/lib/nav-icons";
 import type { Settings } from "@/lib/settings";
 import { describeUsage, PROVIDERS, useApiKeys, useUsage, type KeyStatus, type ProviderId } from "@/lib/web-search";
 import { AI_KEY_PROVIDERS, AI_PROVIDERS, useAiKeys, useAiModels, type AiProvider, type AiProviderId } from "@/lib/ai";
@@ -31,7 +30,6 @@ export function ApiKeysSection({ settings, save }: { settings: Settings; save: S
   return (
     <>
       <Group
-        title="Web search"
         footer={
           withKey.length === 0
             ? "Add a key below to see web results right here instead of in your browser."
@@ -60,8 +58,8 @@ export function ApiKeysSection({ settings, save }: { settings: Settings; save: S
                 value: p.id,
                 label: p.name,
                 icon: (
-                  <span className="grid size-3.5 shrink-0 place-items-center rounded-[3px] bg-white">
-                    <img src={p.logo} alt="" className="size-2.5 object-contain" draggable={false} />
+                  <span className="grid size-3.5 shrink-0 place-items-center rounded-[3px] bg-zinc-800">
+                    <img src={p.logo} alt="" className={cn("size-2.5 object-contain", "mono" in p && p.mono === true && "invert")} draggable={false} />
                   </span>
                 ),
               })),
@@ -72,7 +70,7 @@ export function ApiKeysSection({ settings, save }: { settings: Settings; save: S
       </Group>
       <section className="flex flex-col gap-2">
         <KeyEditor
-          title="Your web search keys"
+          title="Web search API keys"
           providers={PROVIDERS}
           keys={keys}
           onSave={(id, key) => saveKey(id as ProviderId, key)}
@@ -80,20 +78,17 @@ export function ApiKeysSection({ settings, save }: { settings: Settings; save: S
           usage
           importPlaceholder={"# Paste KEY=value lines\nEXA_API_KEY=…\nFIRECRAWL_API_KEY=…"}
         />
-        <p className="px-1 text-[11px] leading-4 text-zinc-500">
-          Keys are kept in Windows Credential Manager and only sent to their own provider. Saving a key runs one small search to check it.
-        </p>
       </section>
       <AiSection settings={settings} save={save} webProvider={withKey.find((p) => p.id === settings.web.provider)?.name ?? null} />
     </>
   );
 }
 
-/** An AI provider's logo, on the same white tile as the web results ones. */
-function AiBadge({ provider }: { provider: Pick<AiProvider, "logo"> }) {
+/** An AI provider's logo, on a dark grey tile. */
+function AiBadge({ provider }: { provider: Pick<AiProvider, "logo"> & { mono?: boolean } }) {
   return (
-    <span className="grid size-3.5 shrink-0 place-items-center rounded-[3px] bg-white">
-      <img src={provider.logo} alt="" className="size-2.5 object-contain" draggable={false} />
+    <span className="grid size-3.5 shrink-0 place-items-center rounded-[3px] bg-zinc-800">
+      <img src={provider.logo} alt="" className={cn("size-2.5 object-contain", provider.mono && "invert")} draggable={false} />
     </span>
   );
 }
@@ -130,14 +125,7 @@ function AiSection({ settings, save, webProvider }: { settings: Settings; save: 
 
   return (
     <>
-      <Group
-        title="AI answers"
-        footer={
-          <>
-            Start a search with <span className={shortcutPill}>{ai.trigger}</span> and press <span className={shortcutPill}>Enter</span> to ask. Change the symbol in Shortcuts.
-          </>
-        }
-      >
+      <Group>
         <Row label="Answers from" description="The AI that answers your questions." error={error}>
           <Select
             label="Answers from"
@@ -185,16 +173,13 @@ function AiSection({ settings, save, webProvider }: { settings: Settings; save: 
       </Group>
       <section className="flex flex-col gap-2">
         <KeyEditor
-          title="Your AI keys"
+          title="AI API keys"
           providers={AI_KEY_PROVIDERS}
           keys={keys}
           onSave={saveKey}
           onRemove={remove}
           importPlaceholder={"# Paste KEY=value lines\nOPENAI_API_KEY=…\nGEMINI_API_KEY=…"}
         />
-        <p className="px-1 text-[11px] leading-4 text-zinc-500">
-          Providers marked free have a free tier with daily limits; some free tiers may use what you ask to train their models. Ollama and LM Studio run models on this PC and need no key. Saving a key checks it with the provider: for GitHub and Perplexity that's a one-word answer.
-        </p>
       </section>
     </>
   );
@@ -217,6 +202,8 @@ interface KeyProvider {
   env: readonly string[];
   /** Bundled, never fetched. */
   logo: string;
+  /** Drawn in black only: inverted on the dark tile. */
+  mono?: boolean;
   /** Has a free tier. */
   free?: boolean;
 }
@@ -340,7 +327,6 @@ function KeyEditor({
     setSaving(failed.length ? "idle" : "saved");
   };
 
-  const saved = keys?.filter((k) => k.hint).length ?? 0;
   const failedCount = Object.keys(errors).length;
   const showFooter = counts.total > 0 || saving !== "idle";
 
@@ -398,9 +384,6 @@ function KeyEditor({
       <div className="flex items-center gap-2 px-3.5 py-2.5">
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[12px] leading-4 text-white">{title}</h2>
-          <p className="truncate text-[11px] leading-4 text-zinc-500">
-            {keys ? `${saved} of ${providers.length} saved` : "Loading…"} · paste a .env anywhere here
-          </p>
         </div>
         {drafts.length > 0 && (
           <IconButton
@@ -411,7 +394,7 @@ function KeyEditor({
           </IconButton>
         )}
         <ActionButton aria-expanded={importOpen} onClick={() => setImportOpen((o) => !o)}>
-          <ClipboardTextIcon size={13} />
+          <ClipboardNavIcon size={14} />
           Import .env
         </ActionButton>
       </div>
@@ -536,8 +519,8 @@ function KeyRow({
       )}
     >
       <div role="rowheader" className="flex min-w-0 items-center gap-2.5 py-2 ps-3.5 pe-2">
-        <span className="grid size-6 shrink-0 place-items-center rounded-md bg-white">
-          <img src={provider.logo} alt="" className="size-3.5 object-contain" draggable={false} />
+        <span className="grid size-6 shrink-0 place-items-center rounded-md bg-zinc-800">
+          <img src={provider.logo} alt="" className={cn("size-3.5 object-contain", provider.mono && "invert")} draggable={false} />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex items-center gap-1.5">
@@ -576,7 +559,7 @@ function KeyRow({
                 className="inline-flex items-center gap-0.5 text-zinc-300 hover:text-white"
               >
                 Get a key
-                <ArrowSquareOutIcon size={11} />
+                <ArrowOutNavIcon size={11} />
               </button>
             )}
           </span>
@@ -657,7 +640,6 @@ function KeyRow({
               label={value !== null ? `Undo ${provider.name} edit` : `Remove ${provider.name} key`}
               onClick={() => onChange(value !== null ? null : { remove: true })}
               disabled={disabled}
-              className="opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100"
             >
               {value !== null ? <ArrowCounterClockwiseIcon size={13} /> : <TrashIcon size={13} />}
             </IconButton>

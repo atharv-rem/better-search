@@ -149,6 +149,57 @@ func (d *DB) MarkOpened(id int64) error {
 	return err
 }
 
+// PathsByID returns the full path of each of ids the index has; those it
+// doesn't have, or whose folders don't lead to a drive, are left out.
+func (d *DB) PathsByID(ctx context.Context, ids []int64) (map[int64]string, error) {
+	out := make(map[int64]string, len(ids))
+	for len(ids) > 0 {
+		n := min(len(ids), 5000)
+		list := make([]byte, 0, n*12)
+		list = append(list, '[')
+		for i, id := range ids[:n] {
+			if i > 0 {
+				list = append(list, ',')
+			}
+			list = strconv.AppendInt(list, id, 10)
+		}
+		list = append(list, ']')
+		ids = ids[n:]
+
+		rows, err := d.sql.QueryContext(ctx, `SELECT id, coalesce(parent_id, 0), name FROM files
+			WHERE id IN (SELECT value FROM json_each(?))`, string(list))
+		if err != nil {
+			return nil, err
+		}
+		var files []File
+		for rows.Next() {
+			var f File
+			if err := rows.Scan(&f.ID, &f.ParentID, &f.Name); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			files = append(files, f)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		if len(files) == 0 {
+			continue
+		}
+		paths, err := d.Paths(ctx, files)
+		if err != nil {
+			return nil, err
+		}
+		for i, f := range files {
+			if paths[i] != "" {
+				out[f.ID] = paths[i]
+			}
+		}
+	}
+	return out, nil
+}
+
 // Path builds the full path of a file, e.g. C:\Users\atharv\resume.pdf.
 func (d *DB) Path(f File) (string, error) {
 	paths, err := d.Paths(context.Background(), []File{f})

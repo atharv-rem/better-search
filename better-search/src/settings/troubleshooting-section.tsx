@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowClockwiseIcon, CheckIcon, ClipboardTextIcon, FileTextIcon } from "@/lib/phosphor";
+import { CheckNavIcon, ClipboardNavIcon, ErrorNavIcon, FileNavIcon, RefreshNavIcon, WarnNavIcon, type NavIcon } from "@/lib/nav-icons";
 import { cn } from "@/lib/utils";
 import { ActionButton, Group, Row } from "@/settings/controls";
 import { keepOpenFor } from "@/settings/keep-open";
@@ -8,7 +9,7 @@ import { keepOpenFor } from "@/settings/keep-open";
 type Level = "error" | "warn";
 
 /** A warning or error from the log file (logs.rs). */
-interface Problem {
+interface Entry {
   date: string; // 2026-10-27
   time: string; // 07:43:28
   level: Level;
@@ -16,14 +17,14 @@ interface Problem {
   message: string;
 }
 
-const LEVELS: { level: Level; name: string; tag: string; dot: string; text: string; row: string }[] = [
-  { level: "error", name: "Error", tag: "ERR", dot: "bg-red-400", text: "text-red-400", row: "bg-red-500/[0.06]" },
-  { level: "warn", name: "Warn", tag: "WRN", dot: "bg-amber-400", text: "text-amber-400", row: "bg-amber-500/[0.05]" },
+const LEVELS: { level: Level; name: string; tag: string; icon: NavIcon; text: string; row: string }[] = [
+  { level: "error", name: "Error", tag: "ERR", icon: ErrorNavIcon, text: "text-red-400", row: "bg-red-500/[0.06]" },
+  { level: "warn", name: "Warn", tag: "WRN", icon: WarnNavIcon, text: "text-amber-400", row: "bg-amber-500/[0.05]" },
 ];
 const style = (level: Level) => LEVELS.find((l) => l.level === level)!;
 
 /** "07:43:28" for today, "Oct 27 07:43:28" before. */
-function when(p: Problem) {
+function when(p: Entry) {
   const today = new Date();
   const local = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   if (p.date === local) return p.time;
@@ -33,27 +34,40 @@ function when(p: Problem) {
 }
 
 export function TroubleshootingSection() {
-  const [problems, setProblems] = useState<Problem[] | null>(null);
+  const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState<Record<Level, boolean>>({ error: true, warn: true });
   const [copied, setCopied] = useState(false);
   const [logsError, setLogsError] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    invoke<Problem[]>("recent_problems")
+    invoke<Entry[]>("recent_log")
       .then((found) => {
-        setProblems(found);
+        setEntries(found);
         setError(null);
       })
       .catch((err) => setError(String(err)));
   }, []);
   useEffect(load, [load]);
 
-  const visible = problems?.filter((p) => shown[p.level]) ?? [];
-  const count = (level: Level) => problems?.filter((p) => p.level === level).length ?? 0;
+  const visible = entries?.filter((p) => shown[p.level]) ?? [];
+  const count = (level: Level) => entries?.filter((p) => p.level === level).length ?? 0;
 
-  const copy = () => {
-    const text = visible.map((p) => `${p.date} ${p.time} ${style(p.level).tag} ${p.source}  ${p.message}`).join("\n");
+  /** A block that explains itself, for a bug report or an agent: what it is,
+   *  which version, how to read a line, then the entries oldest first. */
+  const copy = async () => {
+    const version = await getVersion().catch(() => "(unknown version)");
+    const levels = LEVELS.filter((l) => shown[l.level]).map((l) => l.name.toLowerCase());
+    const lines = [...visible]
+      .reverse()
+      .map((p) => `${p.date} ${p.time} ${p.level.toUpperCase().padEnd(5)} [${p.source}] ${p.message}`);
+    const text = [
+      `Better Search ${version} log: ${visible.length} entries (${levels.join(", ")}), oldest first.`,
+      "Each line: date time LEVEL [source] message. Sources: app (the window and settings), backend (answers searches),",
+      "indexer (builds the index), watcher (keeps the index current as files change), updater.",
+      "",
+      ...lines,
+    ].join("\n");
     navigator.clipboard
       .writeText(text)
       .then(() => {
@@ -65,12 +79,9 @@ export function TroubleshootingSection() {
 
   return (
     <>
-      <Group
-        title="Problems"
-        footer="Warnings and errors from the app, the indexer and the file watcher. Copy them into a bug report to help track a problem down."
-      >
+      <Group>
         <div className="flex items-center gap-1.5 px-2.5 py-2">
-          {LEVELS.map(({ level, name, dot }) => (
+          {LEVELS.map(({ level, name, icon: Icon, text }) => (
             <button
               key={level}
               type="button"
@@ -83,17 +94,17 @@ export function TroubleshootingSection() {
                   : "text-zinc-500 ring-white/[0.05] hover:text-zinc-300"
               )}
             >
-              <span className={cn("size-1.5 rounded-full", dot, !shown[level] && "opacity-40")} />
+              <Icon size={14} className={cn("shrink-0", text, !shown[level] && "opacity-40")} />
               {name}
               <span className="text-zinc-500 tabular-nums">{count(level)}</span>
             </button>
           ))}
           <div className="ml-auto flex items-center gap-1.5">
             <ActionButton onClick={load} aria-label="Refresh">
-              <ArrowClockwiseIcon size={14} />
+              <RefreshNavIcon size={14} />
             </ActionButton>
             <ActionButton onClick={copy} disabled={visible.length === 0}>
-              {copied ? <CheckIcon size={14} /> : <ClipboardTextIcon size={14} />}
+              {copied ? <CheckNavIcon size={14} /> : <ClipboardNavIcon size={14} />}
               {copied ? "Copied" : "Copy"}
             </ActionButton>
           </div>
@@ -105,16 +116,16 @@ export function TroubleshootingSection() {
           </p>
         )}
 
-        {problems === null ? (
+        {entries === null ? (
           !error && <div className="m-2.5 h-24 animate-pulse rounded-lg bg-white/[0.04]" role="status" aria-label="Loading" />
         ) : visible.length === 0 ? (
           <div className="flex flex-col items-center gap-1 px-3.5 py-8 text-center">
-            <CheckIcon size={16} className="text-emerald-400" />
+            <CheckNavIcon size={16} className="text-emerald-400" />
             <span className="text-[12px] leading-4 text-white">
-              {problems.length === 0 ? "No problems logged" : "Nothing to show"}
+              {entries.length === 0 ? "No problems logged" : "Nothing to show"}
             </span>
             <span className="text-[11px] leading-4 text-zinc-500">
-              {problems.length === 0 ? "Better Search hasn't run into anything." : "Turn on a level above to see its entries."}
+              {entries.length === 0 ? "Better Search hasn't run into anything." : "Turn on a level above to see its entries."}
             </span>
           </div>
         ) : (
@@ -144,7 +155,7 @@ export function TroubleshootingSection() {
                 .catch((err) => setLogsError(String(err)));
             }}
           >
-            <FileTextIcon size={14} />
+            <FileNavIcon size={14} />
             Open logs folder
           </ActionButton>
         </Row>

@@ -77,23 +77,59 @@ fn client() -> &'static reqwest::Client {
                     attempt.follow()
                 }
             }))
+            // Nor through a public name that resolves to a local address
+            // (192-168-1-1.nip.io), which `is_local` can't see from the URL.
+            .dns_resolver(PublicOnly)
             .build()
             .expect("HTTP client")
     })
 }
 
+/// Resolves names as the system does, keeping only public addresses: a name
+/// with none fails to resolve, so its request never leaves the machine. The
+/// address connected to is one checked here, so a name that answers public
+/// first and local later (DNS rebinding) gets nowhere either.
+struct PublicOnly;
+
+impl reqwest::dns::Resolve for PublicOnly {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            use std::net::ToSocketAddrs;
+            let lookup = host.clone();
+            let addrs = tauri::async_runtime::spawn_blocking(move || (lookup.as_str(), 0).to_socket_addrs())
+                .await
+                .map_err(|e| e.to_string())??;
+            let public: Vec<_> = addrs.filter(|a| !is_local_ip(a.ip())).collect();
+            if public.is_empty() {
+                return Err(format!("{host} resolves only to local addresses").into());
+            }
+            Ok(Box::new(public.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
 /// Whether `url` points at this machine or the local network. Favicons are
 /// fetched from whatever addresses a provider's results name, which shouldn't
 /// be able to send requests to the user's router or local services. A public
-/// name that resolves to a local address still gets through.
+/// name that resolves to a local address is caught when it's resolved
+/// (`PublicOnly`).
 fn is_local(url: &reqwest::Url) -> bool {
     use std::net::IpAddr;
 
     let Some(host) = url.host_str() else { return true };
     let host = host.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_ascii_lowercase();
     match host.parse::<IpAddr>() {
-        Ok(IpAddr::V4(ip)) => is_local_v4(ip),
-        Ok(IpAddr::V6(ip)) => {
+        Ok(ip) => is_local_ip(ip),
+        // Single-label names ("router", "nas") are on the local network.
+        Err(_) => host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || !host.contains('.'),
+    }
+}
+
+fn is_local_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(ip) => is_local_v4(ip),
+        std::net::IpAddr::V6(ip) => {
             let first = ip.segments()[0];
             ip.is_loopback()
                 || ip.is_unspecified()
@@ -101,8 +137,6 @@ fn is_local(url: &reqwest::Url) -> bool {
                 || (first & 0xffc0) == 0xfe80 // link-local
                 || ip.to_ipv4_mapped().is_some_and(is_local_v4)
         }
-        // Single-label names ("router", "nas") are on the local network.
-        Err(_) => host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || !host.contains('.'),
     }
 }
 
@@ -422,7 +456,10 @@ fn record_search(app: &AppHandle, provider: &str, usd: Option<f64>) {
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|_| std::fs::write(&path, serde_json::to_string_pretty(&tallies).unwrap_or_default()));
     if let Err(e) = saved {
-        tauri_plugin_log::log::warn!("Couldn't save {}: {e}", path.display());
+        tauri_plugin_log::log::warn!(
+            "Couldn't save this month's web search count to {}, so the usage shown in Settings may be off. Details: {e}",
+            path.display()
+        );
     }
 }
 
@@ -650,6 +687,16 @@ mod tests {
         for url in ["https://example.com/", "https://8.8.8.8/", "https://[2606:4700::1111]/"] {
             assert!(!local(url), "{url}");
         }
+    }
+
+    #[test]
+    fn names_resolving_to_local_addresses_fail() {
+        use reqwest::dns::Resolve;
+        use std::str::FromStr;
+        // localhost resolves from the hosts file, without the network.
+        let name = reqwest::dns::Name::from_str("localhost").unwrap();
+        let resolved = tauri::async_runtime::block_on(PublicOnly.resolve(name));
+        assert!(resolved.is_err());
     }
 
     #[test]

@@ -12,6 +12,7 @@
     "core:window:allow-set-always-on-top",
     "core:window:allow-set-focus",
     "core:webview:allow-set-webview-zoom",
-    "opener:default"
+    "opener:default",
+    "drag:default"
   ]
 }

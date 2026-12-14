@@ -10,7 +10,7 @@ Better Search reads your drives' file list once and keeps it up to date in the b
 
 - **Every drive, instantly.** Finds any file or folder on your NTFS drives by any part of its name. Several words narrow the search (`invoice 2024`).
 - **Inside files.** Start with `\` to find files by the words in them, like `\ tax notes`. It asks Windows Search, which already indexes your documents' contents, so it adds no index of its own and nothing leaves your computer. Choose which folders Windows indexes from settings; you can change the symbol there too.
-- **Text in images.** Optionally, Better Search reads the words in your screenshots and photos with Windows' own text recognition, so a content search finds them too. Turn it on during setup or later in settings, pick the folders, and delete what it stored at any time. It's kept apart from the file index.
+- **Text in images.** Optionally, Better Search reads the words in your screenshots and photos with Windows' own text recognition, so a content search finds them too. A new screenshot is searchable by its words within seconds. Turn it on during setup or later in settings, pick the folders, and delete what it stored at any time. It's kept apart from the file index.
 - **Apps too.** Lists your Start menu apps alongside your files.
 - **Smart ranking.** Exact names come first, then apps, shortcuts and folders. Files you open often rise to the top.
 - **File type filters.** Press **Tab** to narrow results to folders, documents, images, videos, audio, code, archives or apps.
@@ -36,8 +36,9 @@ Better Search reads your drives' file list once and keeps it up to date in the b
 
 ### Indexing
 
-- **Always current.** A file watcher applies changes as they happen, and changes made while the app was closed are picked up at start-up.
-- **Exclusions.** Leave out whole drives, or folders by full path or by name wherever they appear. Caches and build folders are skipped by default.
+- **Always current.** A file watcher applies changes as they happen. Changes made while the app was closed, or too many at once for Windows to report (a big unzip or build), are read back from each drive's NTFS change journal, so the index catches up without a rebuild.
+- **Exclusions.** Leave out whole drives, or folders by full path or by name wherever they appear. Caches and build folders are skipped by default, and settings lists exactly which ones.
+- **What's using your space.** The Indexing page shows your drives' used space split by kind of file (apps, code, images, videos, documents and more), the largest file of each kind, and how much Better Search itself takes.
 - **Move the index.** If your Windows drive is short on space, the index can live on another drive and still cover all of them.
 - **Rebuild** the index from settings at any time.
 
@@ -48,7 +49,7 @@ Better Search reads your drives' file list once and keeps it up to date in the b
 - **Results per search**, clearing the search when it closes, and turning previews on or off.
 - **Launch at startup**, with a guided first-run setup.
 - **Automatic updates**, checked once a day.
-- **Logs** in the Troubleshooting page, for when something goes wrong.
+- **Logs** in the Troubleshooting page, for when something goes wrong: the warnings and errors from the last 10 days, each in plain words saying what happened and what it means for you.
 
 ## Screenshots
 
@@ -69,7 +70,7 @@ Better Search is a [Tauri](https://tauri.app) app: a Rust shell with a React int
 
 - **Indexer.** Reads each NTFS drive's Master File Table directly. That's far faster than walking folders, but it needs administrator rights, so it runs as its own short-lived program behind a UAC prompt. It skips caches and build folders (such as `node_modules`, `.git`, browser caches and `WinSxS`), plus any folders you exclude.
 - **Search helper.** Answers searches against the index. It frees its memory whenever the window is hidden.
-- **File watcher.** Windows tells it about each change (`ReadDirectoryChangesW`), so it uses no CPU between changes. On start-up it checks folder modification times to pick up changes made while the app was closed.
+- **File watcher.** Windows tells it about each change (`ReadDirectoryChangesW`), so it uses no CPU between changes. It keeps a bookmark in each drive's NTFS change journal (the USN journal), and moves it forward only once every change before it is in the index. At start-up, or after Windows dropped events in a burst, it reads the journal from the bookmark to find exactly what changed, files edited in place included. Reading the journal needs no administrator rights. If there is no bookmark yet, or the journal has wrapped past it, it falls back to checking folder modification times. It also tells the app about new and changed images, so their text is read right away.
 
 ## How search works
 
@@ -82,7 +83,7 @@ Better Search is a [Tauri](https://tauri.app) app: a Rust shell with a React int
 2. **Trigram index.** Names go into an FTS5 trigram full-text index, so any part of a name can be found, not just the start. Several words narrow the search (`invoice 2024`).
 3. **No disk scans.** A query only touches the index, never the disk.
 4. **Ranking.** Exact names come first, then apps, shortcuts and folders, then other files. Files you open often rise to the top.
-5. **Stay current.** The watcher applies changes as they happen, so the index doesn't need rebuilding.
+5. **Stay current.** The watcher applies changes as they happen, and the change journal fills in any it missed, so the index doesn't need rebuilding.
 
 ### Keeping the index current
 

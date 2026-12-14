@@ -1,0 +1,42 @@
+# GitHub deletes a cache nobody has used for 7 days, so after a quiet week CI
+# and the next release start cold. Every 5 days this restores main's Rust
+# caches (without building anything), which counts as using them and keeps them.
+name: Keep caches
+
+on:
+  schedule:
+    # 06:00 UTC on the 1st, 6th, 11th, ... of each month: never more than
+    # 5 days apart.
+    - cron: "0 6 */5 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  restore:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Only the Rust caches: they take minutes to rebuild. The npm and Go
+      # caches take seconds, and setup-node/setup-go would save a near-empty
+      # cache here whenever they missed, which CI could then never replace.
+
+      # The Rust caches' keys include the compiler version, so use the same one.
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+
+      - name: Restore CI's Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: better-search/src-tauri -> target
+          shared-key: ci
+          save-if: false
+
+      - name: Restore the release's Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: better-search/src-tauri -> target
+          shared-key: release
+          save-if: false

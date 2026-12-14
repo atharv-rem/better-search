@@ -4,7 +4,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import './App.css'
 // Imported here, not by the lazy pages: the bundler emits a lazy page's CSS
 // without linking it, so in a release build those pages came up unstyled.
-import './settings/server-rack.css'
 import './onboarding/onboarding.css'
 
 // Every window loads this page; lib.rs labels the settings and first-run ones.

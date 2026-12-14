@@ -4,9 +4,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"unsafe"
 
 	"better-search/backend/internal/database"
+	"better-search/backend/internal/images"
 	"better-search/backend/internal/indexer"
 
 	"golang.org/x/sys/windows"
@@ -18,6 +21,9 @@ type applier struct {
 	db      *database.DB
 	ix      *indexer.Indexer
 	volumes map[uint64]int64 // NTFS serial -> index volume number
+	// Image files added or changed, for the app to read their text once the
+	// batch is committed (reportImages).
+	images []string
 }
 
 // path makes the index match what's on disk at one path.
@@ -44,6 +50,7 @@ func (a *applier) path(p string) error {
 	if err != nil {
 		return err
 	}
+	a.noteImage(p, info.IsDir())
 	// Clearing out stale rows (see database.Changes.Upsert) can take this
 	// entry's own folder with them.
 	if has, err := a.ch.HasDir(parent); err != nil || !has {
@@ -82,6 +89,34 @@ func (a *applier) remove(p string) error {
 		return err
 	}
 	return a.ch.DeleteTree(id)
+}
+
+func (a *applier) noteImage(p string, isDir bool) {
+	if !isDir && images.IsImage(p) {
+		a.images = append(a.images, p)
+	}
+}
+
+var stdoutMu sync.Mutex
+
+// reportImages tells the app about image files added or changed, one
+// "image\t<path>" line each on stdout (logs go to stderr), so it can read
+// their text now rather than at its next full scan (images.rs). Called once
+// the changes are committed. The app checks each path itself: an image it
+// has read and that hasn't changed costs a lookup.
+func reportImages(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	var b strings.Builder
+	for _, p := range paths {
+		b.WriteString("image\t")
+		b.WriteString(p)
+		b.WriteByte('\n')
+	}
+	stdoutMu.Lock()
+	defer stdoutMu.Unlock()
+	os.Stdout.WriteString(b.String())
 }
 
 func (a *applier) upsert(id, parent int64, name string, info fs.FileInfo) (bool, error) {
@@ -143,6 +178,7 @@ func (a *applier) walk(dir string, dirID int64) error {
 		if _, err := a.upsert(id, parent, d.Name(), info); err != nil {
 			return err
 		}
+		a.noteImage(p, d.IsDir())
 		if d.IsDir() {
 			ids[p] = id
 		}
