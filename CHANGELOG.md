@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.7.0](https://github.com/atharv-rem/better-search/compare/v0.6.1...v0.7.0) (2026-12-14)
+
+
+### Features
+
+* catch up on missed file changes using the NTFS change journal ([d123ded](https://github.com/atharv-rem/better-search/commit/d123ded2db4b8fda68772f84d1937fa3056fa805))
+* catch up on missed file changes using the NTFS change journal ([7e6eba2](https://github.com/atharv-rem/better-search/commit/7e6eba2811e592d82e6ee310631a27f1cf54396b))
+
+
+### Bug Fixes
+
+* added drag and drop ([5bea3ff](https://github.com/atharv-rem/better-search/commit/5bea3ff064de276e81ad37cb4d2f8a796a1c08e3))
+* improved the ui ([52766c9](https://github.com/atharv-rem/better-search/commit/52766c9e30f9460aefa05534772bee2f3de8697f))
+* update dependencies ([e930f49](https://github.com/atharv-rem/better-search/commit/e930f49dc7f37546b7b90ac178c55a63d6297978))
+* updated docs ([06bd83e](https://github.com/atharv-rem/better-search/commit/06bd83e6064d617731249583ae50d42592adf43a))
+
 ## [0.6.1](https://github.com/atharv-rem/better-search/compare/v0.6.0...v0.6.1) (2026-10-30)
 
 
