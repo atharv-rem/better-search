@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 // The indexer (better-search-indexer.exe): reads the drives' file tables and
 // sends what it finds to the search helper that started it, over the pipe
 // named on its command line, then exits. The helper starts it as

@@ -113,4 +113,6 @@ Measured on a release build with an index of 213,000 files:
 
 ## License
 
-[MIT](LICENSE). The bundled provider logos keep their own licenses ([lobe-icons](better-search/src/assets/logos/LOBE-ICONS-LICENSE.txt)); the ChatGPT logo is OpenAI's, used as its Sign in with ChatGPT guidelines allow.
+[GPL-3.0](LICENSE), with the additional terms in [NOTICE](NOTICE). You can use, study, change and share Better Search, but anything you share that is based on it must also be GPL-3.0 with its full source. Forks must keep the credit to Atharv Remeshan, and they can't use the Better Search name or logo, which the license doesn't cover. Releases up to v0.7.0 were MIT and stay MIT.
+
+The bundled provider logos keep their own licenses ([lobe-icons](better-search/src/assets/logos/LOBE-ICONS-LICENSE.txt)); the ChatGPT logo is OpenAI's, used as its Sign in with ChatGPT guidelines allow.

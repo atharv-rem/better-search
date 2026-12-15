@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -147,6 +150,18 @@ export const backend = {
   /** Records the open for ranking. */
   async markOpened(fileId: number): Promise<void> {
     await request("open", { file_id: fileId });
+  },
+
+  /** Tells the index about a rename this app made, so the next search has
+   *  the new name without waiting for the file watcher. */
+  async renamed(fileId: number, name: string): Promise<void> {
+    await request("renamed", { file_id: fileId, name });
+  },
+
+  /** Tells the index about a file or folder this app sent to the Recycle
+   *  Bin, as `renamed` does. */
+  async deleted(fileId: number): Promise<void> {
+    await request("deleted", { file_id: fileId });
   },
 
   /** Starts a full index. Windows shows the UAC prompt; resolves once the

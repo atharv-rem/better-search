@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 package main
 
 import (
@@ -146,6 +149,32 @@ func main() {
 				continue
 			}
 			out.OK(req.ID, req.Type, nil, nil)
+
+		// Off the request loop: a watcher batch may hold the write lock for a
+		// moment, and searches keep coming meanwhile.
+		case ipc.TypeRenamed, ipc.TypeDeleted:
+			// As for opens: the indexer holds the write lock, and its scan
+			// picks up what's on disk anyway (or the watcher does after it).
+			if indexing.Load() || req.FileID == 0 {
+				out.OK(req.ID, req.Type, nil, nil)
+				continue
+			}
+			go func(req ipc.Request) {
+				var err error
+				if req.Type == ipc.TypeRenamed {
+					err = db.Renamed(req.FileID, req.Name)
+				} else {
+					err = db.Deleted(req.FileID)
+				}
+				if err != nil {
+					// The watcher still catches it, a couple of seconds later.
+					log.Printf("WARN: Couldn't update the search index after a %s; it will catch up from the "+
+						"file watcher shortly. Details: %v", req.Type, err)
+					out.Error(req.ID, req.Type, err.Error())
+					return
+				}
+				out.OK(req.ID, req.Type, nil, nil)
+			}(req)
 
 		case ipc.TypeStatus:
 			indexedAt, _ := db.IndexedAt()

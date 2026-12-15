@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 // Milestone Rail, from devl.dev (https://devl.dev/r/milestone-rail.json),
 // adapted: driven by its caller instead of its own demo state (no play,
 // restart or click-to-set), animated with CSS transitions instead of motion,

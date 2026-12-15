@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 // Package images keeps the text Windows' OCR read in the user's images, so
 // content searches find screenshots and photos of notes by their words. It
 // lives in a database of its own, images.db next to the search index, so

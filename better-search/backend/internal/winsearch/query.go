@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 // Package winsearch asks Windows Search, Windows' own index of what's inside
 // files, which files contain some words. Nothing is read from the files or
 // stored here: Windows keeps that index up to date itself.

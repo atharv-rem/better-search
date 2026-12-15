@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 // Package ipc is the JSON-lines protocol between Tauri and the backend:
 // one request per line on stdin, one response or event per line on stdout.
 package ipc
@@ -15,6 +18,10 @@ const (
 	TypeSearch  = "search"  // {query, limit}
 	TypeContent = "content" // {query, limit, with_images}: files containing the words, from Windows Search and images.db
 	TypeOpen    = "open"    // {file_id}: user opened a result, bump its ranking
+	// The app renamed or deleted a result itself: the index has it at once,
+	// rather than once the watcher hears of it. No data in the reply.
+	TypeRenamed = "renamed" // {file_id, name}
+	TypeDeleted = "deleted" // {file_id}
 	TypeStatus  = "status"  // index state
 	TypeReindex = "reindex" // rebuild the whole index; shows the UAC prompt
 	TypeTrim    = "trim"    // the app's windows are hidden: free memory until the next request; no reply
@@ -53,6 +60,7 @@ type Request struct {
 	Query  string `json:"query,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
 	FileID int64  `json:"file_id,omitempty"`
+	Name   string `json:"name,omitempty"` // renamed: the new name
 
 	WithImages bool           `json:"with_images,omitempty"` // content: include images' text (image indexing is on)
 	Folders    []string       `json:"folders,omitempty"`     // images_scan, images_check

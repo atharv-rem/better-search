@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 use std::{collections::HashMap, sync::Mutex};
 
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -13,6 +16,7 @@ mod ai;
 mod calc;
 mod chatgpt;
 mod docx;
+mod file_actions;
 mod images;
 mod logs;
 mod recent;
@@ -1655,6 +1659,8 @@ pub fn run() {
             search_state,
             open_result,
             open_app,
+            file_actions::rename_result,
+            file_actions::delete_result,
             open_url,
             list_browsers,
             file_icon,

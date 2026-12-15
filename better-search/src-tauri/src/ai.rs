@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 //! Answers in the search window from an AI model, through the user's own API
 //! key for a provider (bring your own key), or a model running on this machine
 //! (Ollama, LM Studio). As with web search (web_search.rs), the keys live in

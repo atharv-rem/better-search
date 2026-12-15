@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 //! The last searches, listed under the empty search box. In recent.json in the
 //! app's data folder; nothing is kept while the "remember_recent" setting is
 //! off. A search counts once something came of it: a result opened, or a web

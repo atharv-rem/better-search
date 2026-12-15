@@ -1,10 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowSquareOutIcon, CaretDownIcon, CheckIcon, ClockCounterClockwiseIcon } from "@/lib/phosphor";
-import { GearNavIcon, RamNavIcon } from "@/lib/nav-icons";
+import { GearNavIcon, RamNavIcon } from "@/lib/window-icons";
 import { GlobalSearchIcon } from "@/components/global-search-icon";
 import { TimeIcon } from "@/components/stat-icons";
 import { BrowserIcon, DEFAULT_BROWSER, type BrowserOption } from "@/components/browser-icon";
@@ -18,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { SearchBox } from "@/components/search-box";
 import { PreviewPanel } from "@/components/preview-panel";
 import { trimPreviews } from "@/lib/preview";
-import { SearchResults } from "@/components/search-results";
+import { ROW_ACTIONS, SearchResults, type RowAction } from "@/components/search-results";
 import { WebResults } from "@/components/web-results";
 import { StreamedReply } from "@/components/streamed-reply";
 import { TypeFilter } from "@/components/type-filter";
@@ -113,7 +116,12 @@ function aiQueryOf(query: string, trigger: string) {
 /** An AI provider's logo, on the same white tile as the web results ones. */
 function AiBadge({ provider }: { provider: AiProvider }) {
   return (
-    <span className="grid size-4 shrink-0 place-items-center rounded-[4px] bg-white">
+    <span
+      className={cn(
+        "grid size-4 shrink-0 place-items-center rounded-[4px]",
+        "darkTile" in provider ? "bg-black ring-1 ring-white/15" : "bg-white"
+      )}
+    >
       <img src={provider.logo} alt="" className="size-3 object-contain" draggable={false} />
     </span>
   );
@@ -405,6 +413,26 @@ function App() {
     () => (activeFilter ? results.filter((r) => groupOf(r) === activeFilter) : results),
     [results, activeFilter]
   );
+  // The active row's rename and delete buttons: which one ArrowRight has
+  // moved onto (an index into ROW_ACTIONS), the result being renamed in its
+  // row (always the active one: being on Rename is editing the name), and
+  // why the last rename or delete failed.
+  const [rowAction, setRowAction] = useState<number | null>(null);
+  const [renamingId, setRenamingId] = useState<number | null>(null);
+  const renamingIdRef = useRef(renamingId);
+  renamingIdRef.current = renamingId;
+  const [rowError, setRowError] = useState<{ id: number; message: string } | null>(null);
+  useEffect(() => {
+    setRowAction(null);
+    setRowError(null);
+    // Another row now: its buttons would act on that row, not the one being
+    // renamed. The name box goes, and typing goes back to the search box.
+    if (renamingIdRef.current !== null) {
+      setRenamingId(null);
+      focusSearchBox();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeIndex, visible]);
 
   // Fit the window to the preview, search box and results as they change.
   useEffect(() => {
@@ -654,6 +682,83 @@ function App() {
     await hideWindow();
   }, [remember]);
 
+  const focusSearchBox = () => searchRef.current?.querySelector("textarea")?.focus();
+
+  /** Onto the Rename button, which turns the row's name into a box to type
+   *  the new one in. */
+  const startRename = (r: SearchResult) => {
+    setRowError(null);
+    setRenamingId(r.id);
+    setRowAction(ROW_ACTIONS.indexOf("rename"));
+  };
+
+  /** The name box lost focus (a click elsewhere, the window hidden): leaves
+   *  the name as it was. */
+  const cancelRename = () => {
+    setRenamingId(null);
+    setRowError(null);
+    setRowAction((a) => (a === ROW_ACTIONS.indexOf("rename") ? null : a));
+  };
+
+  /** Out of the name box by the keyboard, without renaming: back onto the row
+   *  (ArrowLeft, Escape) or on to the Delete button (ArrowRight). */
+  const leaveRename = (to: "row" | "delete") => {
+    // First: the box's blur cancels the rename, and what's set after wins.
+    focusSearchBox();
+    setRenamingId(null);
+    setRowError(null);
+    setRowAction(to === "delete" ? ROW_ACTIONS.indexOf("delete") : null);
+  };
+
+  const renaming = useRef(false);
+  const submitRename = async (r: SearchResult, name: string) => {
+    if (renaming.current) return;
+    if (name === r.name) {
+      leaveRename("row");
+      return;
+    }
+    renaming.current = true;
+    try {
+      const path = await invoke<string>("rename_result", { path: r.path, name });
+      // Straight into the index, so the next search has it; the watcher
+      // catches it anyway if this fails. Id 0: a content result the index
+      // doesn't have.
+      if (r.id) backend.renamed(r.id, name).catch((err) => console.error("Couldn't update the index:", err));
+      setResults((rs) => rs.map((x) => (x.id === r.id ? { ...x, name, path } : x)));
+      focusSearchBox();
+      setRenamingId(null);
+      setRowAction(null);
+    } catch (err) {
+      setRowError({ id: r.id, message: String(err) });
+    } finally {
+      renaming.current = false;
+    }
+  };
+
+  const deleting = useRef(false);
+  const deleteResult = async (r: SearchResult) => {
+    if (deleting.current) return;
+    deleting.current = true;
+    try {
+      await invoke("delete_result", { path: r.path });
+      if (r.id) backend.deleted(r.id).catch((err) => console.error("Couldn't update the index:", err));
+      const left = visible.length - 1;
+      setResults((rs) => rs.filter((x) => x.id !== r.id));
+      // The row below moves up into its place; the last one's is above.
+      setActiveIndex((i) => (i === null || left === 0 ? null : Math.min(i, left - 1)));
+    } catch (err) {
+      setRowError({ id: r.id, message: String(err) });
+    } finally {
+      deleting.current = false;
+    }
+  };
+
+  const runRowAction = (r: SearchResult, action: RowAction) => {
+    if (r.type === "app") return;
+    if (action === "rename") startRename(r);
+    else deleteResult(r);
+  };
+
   const requestPermission = useCallback(async () => {
     setIndex({ kind: "asking" });
     // Step out of the way of the UAC prompt.
@@ -782,6 +887,9 @@ function App() {
   const handleKeyDownCapture = (e: ReactKeyboardEvent) => {
     // The browser menu renders in a portal, but its keys bubble through here.
     if ((e.target as HTMLElement).closest('[data-slot="dropdown-menu-content"]')) return;
+    // A name being edited in its row takes its own keys, but for moving to
+    // another row.
+    if ((e.target as HTMLElement).closest("[data-rename]") && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     if (snapMode) {
       if (snap.handleKey(e)) {
         e.preventDefault();
@@ -873,12 +981,48 @@ function App() {
       }
       return;
     }
+    const current = activeIndex === null ? undefined : visible[activeIndex];
+    const plain = !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       if (!visible.length) return;
       e.preventDefault();
       e.stopPropagation();
       const step = e.key === "ArrowDown" ? 1 : -1;
+      // Out of the name box too: with one row, the active row doesn't change.
+      if (renamingId !== null) leaveRename("row");
+      setRowAction(null);
       setActiveIndex((i) => (i === null ? 0 : (i + step + visible.length) % visible.length));
+    } else if (e.key === "ArrowRight" && plain && current && current.type !== "app") {
+      // Onto the row's buttons, once the caret is at the end of the text:
+      // before that, ArrowRight still moves the caret.
+      const box = e.target as HTMLTextAreaElement;
+      const atEnd =
+        !(box instanceof HTMLTextAreaElement) ||
+        (box.selectionStart === box.value.length && box.selectionEnd === box.value.length);
+      if (rowAction === null && !atEnd) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // Rename opens its box at once; past it (the box's own ArrowRight), the
+      // buttons are only gone onto, and act on Enter.
+      const next = rowAction === null ? 0 : Math.min(rowAction + 1, ROW_ACTIONS.length - 1);
+      if (ROW_ACTIONS[next] === "rename") startRename(current);
+      else setRowAction(next);
+    } else if (e.key === "ArrowLeft" && plain && rowAction !== null && current) {
+      // Back along the buttons, then off them onto the row.
+      e.preventDefault();
+      e.stopPropagation();
+      const back = rowAction === 0 ? null : rowAction - 1;
+      if (back !== null && ROW_ACTIONS[back] === "rename") startRename(current);
+      else setRowAction(back);
+    } else if (e.key === "Escape" && rowAction !== null) {
+      // Off the buttons, rather than hiding the window.
+      e.preventDefault();
+      e.stopPropagation();
+      setRowAction(null);
+    } else if (e.key === "Enter" && !e.shiftKey && rowAction !== null && current) {
+      e.preventDefault();
+      e.stopPropagation();
+      runRowAction(current, ROW_ACTIONS[rowAction]);
     } else if (e.key === "Tab") {
       // Cycle the type pills (All, then each group); Shift+Tab goes back.
       e.preventDefault();
@@ -1142,32 +1286,42 @@ function App() {
                   <button
                     type="button"
                     onClick={submitQuestion}
-                    className="flex w-full min-w-0 flex-1 items-center gap-2 p-3 text-left text-[12px] leading-4"
+                    className={cn(
+                      "flex w-full min-w-0 flex-1 items-center gap-2 p-3 text-left text-[12px] leading-4",
+                      // An answer follows straight on, 14px under the question as the
+                      // panel's other gaps are (streamed-reply.tsx), not across a divider.
+                      aiShown && aiShown.phase !== "error" && "pb-2"
+                    )}
                   >
                     {aiProvider ? (
                       <>
                         <AiBadge provider={aiProvider} />
                         <span className="truncate">
                           {aiQuery ? `Ask ${aiProvider.short} “${aiQuery}”` : `Type a question to ask ${aiProvider.short}`}
-                        </span>
-                        {aiQuery && !aiShown && <span className={cn(shortcutPill, "ml-auto shrink-0")}>Enter</span>}
-                      </>
+                        </span>                      </>
                     ) : (
                       <span className="truncate text-zinc-400">Choose an AI to ask in Settings → API keys</span>
                     )}
                   </button>
-                  {/* OpenAI asks apps to show when the plan is in use, with a way to manage it. */}
+                  {/* OpenAI asks apps that use the plan to say so near where the question is typed,
+                      with a way to manage its usage. */}
                   {aiProvider?.id === "chatgpt" && (
-                    <span className="flex shrink-0 items-center gap-1.5 pr-3 text-[11px] leading-4 text-zinc-500">
-                      Using ChatGPT plan
-                      <button type="button" onClick={() => openUrl(CHATGPT_USAGE_URL)} className="text-zinc-300 hover:text-white">
+                    <>
+                      <span className="shrink-0 pr-2 text-[11px] leading-4 whitespace-nowrap text-emerald-400">
+                        Using ChatGPT plan
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openUrl(CHATGPT_USAGE_URL)}
+                        className="shrink-0 pr-3 text-[11px] leading-4 text-zinc-300 hover:text-white"
+                      >
                         Manage usage
                       </button>
-                    </span>
+                    </>
                   )}
                 </div>
                 {aiShown && (
-                  <div className="border-t border-white/[0.06]">
+                  <div className={cn(aiShown.phase === "error" && "border-t border-white/[0.06]")}>
                     {aiShown.phase === "error" ? (
                       <div className="flex items-start gap-3 p-3">
                         <p role="alert" className="min-w-0 flex-1 text-[12px] leading-4 text-zinc-400">
@@ -1287,6 +1441,13 @@ function App() {
                 onActiveIndexChange={setActiveIndex}
                 // A click is like Enter, Ctrl+click like Ctrl+Enter.
                 onOpen={(r, ctrl) => openResult(r, ctrl !== enterReveals)}
+                actionIndex={rowAction}
+                onAction={runRowAction}
+                renamingId={renamingId}
+                onRenameSubmit={submitRename}
+                onRenameCancel={cancelRename}
+                onRenameLeave={leaveRename}
+                rowError={rowError}
                 maxHeight={resultsMaxHeight(screenHeight)}
               />
             ) : showContentNotice ? (

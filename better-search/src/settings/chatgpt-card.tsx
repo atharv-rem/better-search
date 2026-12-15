@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowOutNavIcon } from "@/lib/nav-icons";
@@ -13,6 +16,8 @@ import chatGptLogoWhite from "@/assets/logos/chatgpt-white.svg";
 // guidelines ask (developers.openai.com/siwc/ui-ux-guidelines): the "Continue
 // with ChatGPT" button, plan use kept apart from API keys, a "Manage usage"
 // link to ChatGPT's usage settings, and a welcome shown only once.
+
+const PRIVACY_URL = "https://github.com/atharv-rem/better-search/blob/main/PRIVACY.md";
 
 function openInBrowser(url: string) {
   keepOpenFor();
@@ -73,6 +78,17 @@ export function ChatGptCard({ chatGpt, onPlanReady }: { chatGpt: ReturnType<type
           <SignedOut status={status} onSignIn={signIn} />
         )}
       </div>
+
+      {/* OpenAI's Sign in with ChatGPT Terms (2.3) ask for the privacy notice
+          before any of the user's data is processed, so it sits under the button. */}
+      {status !== null && !signingIn && !account && (
+        <p className="border-t border-white/[0.06] px-3.5 py-2 text-[11px] leading-4 text-zinc-500">
+          OpenAI shares your name and email with Better Search, which keeps them on this PC.{" "}
+          <button type="button" onClick={() => openInBrowser(PRIVACY_URL)} className="text-zinc-300 underline hover:text-white">
+            Privacy
+          </button>
+        </p>
+      )}
 
       {(error || unconfirmed) && (
         <p role="alert" className="border-t border-white/[0.06] px-3.5 py-2 text-[11px] leading-4 text-red-400">

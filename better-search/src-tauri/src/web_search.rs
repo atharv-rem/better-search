@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 //! Web search in the search window, through the user's own API key for a
 //! search provider (bring your own key). Users without one keep opening
 //! searches in a browser. The keys live in Windows Credential Manager, not in

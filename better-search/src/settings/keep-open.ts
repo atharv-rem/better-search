@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 // The settings window closes when it loses focus (a click outside it). Things
 // that take focus away on purpose (a folder picker, Windows' permission
 // prompt, the browser or Explorer) hold it open while they run.

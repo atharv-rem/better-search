@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { backend, BackendError, type StorageKind, type StorageKindId } from "@/lib/backend";
 import { FileNavIcon, KIND_ICONS, RefreshNavIcon, type NavIconProps } from "@/lib/nav-icons";

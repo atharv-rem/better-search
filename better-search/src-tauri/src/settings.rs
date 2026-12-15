@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 //! The user's settings, in settings.json in the app's config folder. The shell
 //! owns the file: the pages read and change it with `get_settings` and
 //! `update_settings`, and the backend's indexer reads its "indexing" section

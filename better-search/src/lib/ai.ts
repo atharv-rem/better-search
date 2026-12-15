@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { useCallback, useEffect, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { KeyStatus } from "@/lib/web-search";
@@ -22,7 +25,8 @@ import chatGptLogo from "@/assets/logos/chatgpt-white.svg";
  *  the first the provider lists). `free`: has a free tier; `local`: runs on
  *  this machine, without a key. `logo` is bundled, never fetched; `mono`: it's
  *  drawn in black only, so it's inverted on a dark tile. `signIn`: used
- *  through Sign in with ChatGPT and the user's plan, not a key (chatgpt.ts). */
+ *  through Sign in with ChatGPT and the user's plan, not a key (chatgpt.ts).
+ *  `darkTile`: its logo is white, so the search window shows it on black. */
 export const AI_PROVIDERS = [
   {
     id: "chatgpt",
@@ -35,6 +39,8 @@ export const AI_PROVIDERS = [
     local: false,
     signIn: true,
     logo: chatGptLogo,
+    // White on black, like OpenAI's own black sign-in button.
+    darkTile: true,
   },
   {
     id: "google",

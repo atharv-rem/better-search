@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 //! Sign in with ChatGPT, so questions are answered with the usage included in
 //! the user's ChatGPT plan instead of an API key. This follows OpenAI's flow
 //! for open-source apps (developers.openai.com/siwc/token-sharing-open-source):

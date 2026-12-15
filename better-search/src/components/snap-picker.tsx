@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { AppWindowIcon } from "@/lib/phosphor";
 import { cn } from "@/lib/utils";

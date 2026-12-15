@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { useLayoutEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import type { UseFluidHoverReturn } from "@/hooks/use-fluid-hover";

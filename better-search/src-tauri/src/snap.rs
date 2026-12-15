@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 //! Snap mode (Alt+W): the search window lists the open windows, and the user
 //! picks a layout and a window for each of its zones. Typing also finds the
 //! installed apps (the Start menu's) and the indexed files: one picked for a

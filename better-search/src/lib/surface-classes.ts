@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 export const SURFACE_BG: Record<number, string> = {
   1: "bg-surface-1",
   2: "bg-surface-2",

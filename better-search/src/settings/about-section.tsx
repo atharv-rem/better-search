@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { useEffect, useState, type ComponentType } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
@@ -6,6 +9,12 @@ import { ActionButton, Group, Row } from "@/settings/controls";
 import { Logo, Wordmark } from "@/lib/brand";
 
 const REPO = "https://github.com/atharv-rem/better-search";
+const LICENSE_URL = `${REPO}/blob/main/LICENSE`;
+const NOTICE_URL = `${REPO}/blob/main/NOTICE`;
+
+function openUrl(url: string) {
+  invoke("open_url", { url }).catch(() => {});
+}
 
 const POINTS: { icon: ComponentType<{ size?: number }>; title: string; text: string }[] = [
   { icon: StopwatchNavIcon, title: "Instant", text: "Results appear while you type, from every drive." },
@@ -77,6 +86,29 @@ export function AboutSection() {
           </ActionButton>
         </Row>
       </Group>
+
+      {/* GPL-3.0's Appropriate Legal Notices (copyright, no warranty, the right to
+          share it, where to read the license) and the credit NOTICE requires every
+          version to keep. */}
+      <div className="flex w-full flex-col gap-1 px-1 text-[11px] leading-4 text-zinc-500">
+        <p className="flex w-full justify-between gap-4">
+          <span>© 2026 Atharv Remeshan. Originally created by Atharv Remeshan</span>
+          <button type="button" onClick={() => openUrl(REPO)} className="shrink-0 hover:text-zinc-300">
+            github.com/atharv-rem/better-search
+          </button>
+        </p>
+        <p className="flex w-full justify-between gap-4">
+          <span>Free software: you can share and change it under GPL-3.0. No warranty.</span>
+          <span className="flex shrink-0 gap-2">
+            <button type="button" onClick={() => openUrl(LICENSE_URL)} className="text-zinc-300 underline hover:text-white">
+              License
+            </button>
+            <button type="button" onClick={() => openUrl(NOTICE_URL)} className="text-zinc-300 underline hover:text-white">
+              Notice
+            </button>
+          </span>
+        </p>
+      </div>
     </>
   );
 }

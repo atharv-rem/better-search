@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 //! Reads the text in the user's images with Windows' own OCR, so a content
 //! search ("\ elasticity") finds screenshots and photos of notes by their
 //! words. The backend keeps the text in images.db, apart from the search

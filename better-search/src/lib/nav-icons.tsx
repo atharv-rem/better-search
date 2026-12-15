@@ -1,39 +1,24 @@
-// The settings sidebar's own two-tone solid icons, in src/assets/icons/nav. How
-// they're drawn, and the script that builds them, is in ICONS.md.
-import { forwardRef, type ForwardRefExoticComponent, type RefAttributes, type SVGProps } from "react";
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
 
-export interface NavIconProps extends Omit<SVGProps<SVGSVGElement>, "ref" | "children"> {
-  size?: number | string;
-}
+// The settings pages' icons: the app's own two-tone solid icons, in
+// src/assets/icons/nav. How they're drawn, and the script that builds them, is
+// in ICONS.md. The few the search window draws live in window-icons.ts, so the
+// search window, loaded all the time, doesn't hold the rest; they're
+// re-exported here for the settings pages.
+import { navIcon } from "@/lib/nav-icon";
 
-export type NavIcon = ForwardRefExoticComponent<NavIconProps & RefAttributes<SVGSVGElement>>;
+export type { NavIcon, NavIconProps } from "@/lib/nav-icon";
+export { CheckNavIcon, ClipboardNavIcon, GearNavIcon, RamNavIcon, RefreshNavIcon } from "@/lib/window-icons";
 
-const files = import.meta.glob<string>("../assets/icons/nav/*.svg", { query: "?raw", import: "default", eager: true });
+const files = import.meta.glob<string>(
+  ["../assets/icons/nav/*.svg", "!../assets/icons/nav/{gear,ram,check,clipboard,refresh}.svg"],
+  { query: "?raw", import: "default", eager: true }
+);
 
-function icon(name: string): NavIcon {
-  const svg = files[`../assets/icons/nav/${name}.svg`] ?? "";
-  // The file's own <svg> attributes are set on the element below.
-  const inner = svg.slice(svg.indexOf(">") + 1, svg.lastIndexOf("</svg>"));
-  const component = forwardRef<SVGSVGElement, NavIconProps>(({ size = "1em", ...props }, ref) => (
-    <svg
-      ref={ref}
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 14 14"
-      width={size}
-      height={size}
-      fill="currentColor"
-      fillRule="evenodd"
-      aria-hidden="true"
-      {...props}
-      dangerouslySetInnerHTML={{ __html: inner }}
-    />
-  ));
-  component.displayName = name;
-  return component;
-}
+const icon = (name: string) => navIcon(files, name);
 
 export const HouseNavIcon = icon("house");
-export const GearNavIcon = icon("gear");
 export const HardDriveNavIcon = icon("hard-drive");
 export const MagnifierNavIcon = icon("magnifier");
 export const GlobeNavIcon = icon("globe");
@@ -49,12 +34,9 @@ export const FileSearchNavIcon = icon("file-search");
 export const AskNavIcon = icon("ask");
 export const CalculatorNavIcon = icon("calculator");
 export const LinkNavIcon = icon("link");
-export const RefreshNavIcon = icon("refresh");
-export const CheckNavIcon = icon("check");
 export const StopwatchNavIcon = icon("stopwatch");
 export const LockNavIcon = icon("lock");
 export const ArrowOutNavIcon = icon("arrow-out");
-export const ClipboardNavIcon = icon("clipboard");
 export const ErrorNavIcon = icon("error");
 export const WarnNavIcon = icon("warn");
 export const EnterNavIcon = icon("enter");
@@ -67,7 +49,6 @@ export const ResetNavIcon = icon("reset");
 export const MinusNavIcon = icon("minus");
 export const PlusNavIcon = icon("plus");
 export const ResizeNavIcon = icon("resize");
-export const RamNavIcon = icon("ram");
 export const FolderNavIcon = icon("folder");
 export const CrossNavIcon = icon("cross");
 

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 //! Where the search index lives. By default in the app's local data folder
 //! on the Windows drive, the backend's own default (database.DefaultPath).
 //! When that drive is short of space the user can keep it on another one, in
