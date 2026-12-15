@@ -1,8 +1,8 @@
 # Better Search privacy policy
 
-Last updated: 8 December 2026
+Last updated: 15 December 2026
 
-Better Search is a file search for Windows, made by Atharv Remeshan. It works on your computer. There is no account, no analytics and no advertising, and the developer receives nothing from the app.
+Better Search is a file search for Windows, made by Atharv Remeshan. It works on your computer. There is no Better Search account, no analytics and no advertising, and the developer receives nothing from the app. You can sign in with your own ChatGPT account to use your ChatGPT plan for AI answers; that account is with OpenAI, and nothing about it is sent to the developer.
 
 ## What the app keeps on your computer
 
@@ -15,12 +15,13 @@ Better Search is a file search for Windows, made by Atharv Remeshan. It works on
 | Your settings (shortcut, excluded drives and folders, search options) | The app's data folder | To remember your choices |
 | Your recent searches | `recent.json` in the app's data folder | Listed under the empty search box. Turn this off in Settings and nothing is kept; the list can be cleared there too |
 | Web search and AI API keys you add | Windows Credential Manager | So web search and AI answers can sign in to the provider you chose |
+| If you sign in with ChatGPT: your ChatGPT account's name and email address, the sign-in tokens OpenAI issues, and a random ID for this installation | `chatgpt.dat` in the app's data folder, encrypted so only your Windows account can read it | To answer questions with your ChatGPT plan without signing in each time. Signing out deletes the tokens; the name, email address and ID are kept so you can sign in again |
 | Web search usage counts | `usage.json` in the app's data folder | To show your remaining credits |
 | A log file of warnings and errors | The app's log folder (Settings can open it) | To diagnose problems. It records app events, not your searches. Entries older than 10 days are removed when the app starts |
 
 Searching inside files (`\` in the search bar) asks Windows Search, the index Windows already keeps of your files' contents, which files contain your words. Better Search doesn't read or store file contents for this; the search stays on your computer between the app and Windows.
 
-All of this stays on your computer. Uninstalling Better Search removes it when you tick "Delete the application data" in the uninstaller; the API keys are removed at the same time.
+All of this stays on your computer. Uninstalling Better Search removes it when you tick "Delete the application data" in the uninstaller; the API keys and the ChatGPT sign-in are removed at the same time.
 
 ## Administrator access
 
@@ -33,12 +34,13 @@ Keeping the index current doesn't need administrator rights. The file watcher re
 Only when you use web search or ask AI, and only as follows:
 
 - **Web search with an API key.** If you add a key for Exa, Firecrawl, TinyFish or Context.dev, the text you type is sent to that provider, with your key, to fetch results. It is not sent to anyone else, and nothing is sent until you add a key. The provider's own privacy policy applies to what it receives.
-- **Asking AI.** When you press Enter on a question (`?` in the search bar), it is sent to the AI you chose in Settings (Google AI Studio, Groq, OpenRouter, GitHub Models, OpenAI, Claude, DeepSeek or Perplexity), with your key. If "Read the web first" is on, the question is also searched with your web search provider, and those results go to the AI with it. Nothing is sent until you choose an AI and press Enter. Some providers' free tiers may use what you send to train their models; their own privacy policies apply. Ollama and LM Studio run on your computer, so questions to them don't leave it.
+- **Asking AI.** When you press Enter on a question (`?` in the search bar), it is sent to the AI you chose in Settings (Google AI Studio, Groq, OpenRouter, GitHub Models, OpenAI, Claude, DeepSeek or Perplexity) with your key, or to OpenAI with your ChatGPT sign-in. If "Read the web first" is on, the question is also searched with your web search provider, and those results go to the AI with it. Nothing is sent until you choose an AI and press Enter. Some providers' free tiers may use what you send to train their models; their own privacy policies apply. Ollama and LM Studio run on your computer, so questions to them don't leave it.
+- **Sign in with ChatGPT.** If you choose "Continue with ChatGPT", your browser opens OpenAI's sign-in page, and OpenAI shares your name, email address and profile picture with the app (the picture isn't used or kept). Better Search can't see your ChatGPT conversations or memories, and receives no API key. When you then ask a question, it is sent to OpenAI with your sign-in, and the usage counts towards your ChatGPT plan. You can review and limit that usage, or disconnect Better Search, in ChatGPT's settings at https://chatgpt.com/settings/usage. Signing out in Better Search also asks OpenAI to end the sign-in. OpenAI's own privacy policy applies to what it receives.
 - **Result icons.** To show a site's icon beside a web result, the app asks that site directly for its favicon. The site can see your IP address, as with any request.
 - **Search in your browser.** Choosing Google, Bing, DuckDuckGo, Brave Search, Google AI Mode, ChatGPT, Claude, Perplexity or your own address opens that search in your default browser. Better Search sends nothing itself.
 - **Updates.** The Microsoft Store delivers updates. The app doesn't contact any server to check for them.
 
-You can remove an API key in Settings at any time, which stops sending queries to that provider.
+You can remove an API key, or sign out of ChatGPT, in Settings at any time, which stops sending queries to that provider.
 
 ## Children
 

@@ -13,6 +13,8 @@ import type { Settings } from "@/lib/settings";
 import { describeUsage, PROVIDERS, useApiKeys, useUsage, type KeyStatus, type ProviderId } from "@/lib/web-search";
 import { AI_KEY_PROVIDERS, AI_PROVIDERS, useAiKeys, useAiModels, type AiProvider, type AiProviderId } from "@/lib/ai";
 import { ActionButton, Group, Row, Select, Switch } from "@/settings/controls";
+import { ChatGptCard } from "@/settings/chatgpt-card";
+import { useChatGpt } from "@/lib/chatgpt";
 import { shortcutPill } from "@/lib/surface-classes";
 import { keepOpenFor } from "@/settings/keep-open";
 import { cn } from "@/lib/utils";
@@ -97,9 +99,13 @@ function AiBadge({ provider }: { provider: Pick<AiProvider, "logo"> & { mono?: b
  *  keys for the providers that need one. */
 function AiSection({ settings, save, webProvider }: { settings: Settings; save: Save; webProvider: string | null }) {
   const { keys, save: saveKey, remove } = useAiKeys();
+  const chatGpt = useChatGpt();
+  const chatGptReady = chatGpt.status?.account?.plan === true;
   const [error, setError] = useState<string | null>(null);
   const { ai } = settings;
-  const usable = AI_PROVIDERS.filter((p) => p.local || keys?.some((k) => k.provider === p.id && k.hint));
+  const usable = AI_PROVIDERS.filter((p) =>
+    "signIn" in p ? chatGptReady : p.local || keys?.some((k) => k.provider === p.id && k.hint)
+  );
   const chosen = usable.find((p) => p.id === ai.provider) ?? null;
   const models = useAiModels(chosen?.id ?? null, chosen !== null);
   const savedModel = chosen ? (ai.models[chosen.id] ?? "") : "";
@@ -125,6 +131,7 @@ function AiSection({ settings, save, webProvider }: { settings: Settings; save: 
 
   return (
     <>
+      <ChatGptCard chatGpt={chatGpt} onPlanReady={() => setAi({ provider: "chatgpt" })} />
       <Group>
         <Row label="Answers from" description="The AI that answers your questions." error={error}>
           <Select
@@ -149,7 +156,9 @@ function AiSection({ settings, save, webProvider }: { settings: Settings; save: 
                     ? `Default uses ${chosen.model}.`
                     : chosen.id === "openrouter"
                       ? "Default uses the first free model OpenRouter lists."
-                      : `Default uses the first model ${chosen.name} has.`
+                      : chosen.id === "chatgpt"
+                        ? "Default uses the first model your ChatGPT plan offers."
+                        : `Default uses the first model ${chosen.name} has.`
             }
           >
             <Select label="Model" value={savedModel} options={modelOptions} onChange={saveModel} alwaysBelow />

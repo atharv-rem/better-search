@@ -3,6 +3,8 @@
 //! (Ollama, LM Studio). As with web search (web_search.rs), the keys live in
 //! Windows Credential Manager and every request is made from here: the pages
 //! only learn whether a key is saved, and get the answer as it streams in.
+//! "chatgpt" answers with the user's ChatGPT plan instead of a key, after
+//! Sign in with ChatGPT (chatgpt.rs), through OpenAI's Responses API.
 
 use std::{
     sync::{
@@ -16,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{ipc::Channel, AppHandle, State};
 
+use crate::chatgpt;
 use crate::settings::{self, SettingsState};
 use crate::web_search::vault;
 
@@ -25,6 +28,10 @@ enum Api {
     /// speaks.
     OpenAi,
     Anthropic,
+    /// OpenAI's Responses API with the ChatGPT sign-in's access token, as
+    /// OpenAI's terms for plan use ask: `store: false`, `stream: true`, the
+    /// instructions as `instructions`, and none of the fields it turns down.
+    ChatGpt,
 }
 
 /// How saving a key checks it.
@@ -54,8 +61,9 @@ struct Provider {
 }
 
 /// Keep in step with `AI_PROVIDERS` in src/lib/ai.ts.
-pub const PROVIDERS: [&str; 10] =
-    ["google", "groq", "openrouter", "github", "openai", "anthropic", "deepseek", "perplexity", "ollama", "lmstudio"];
+pub const PROVIDERS: [&str; 11] = [
+    "chatgpt", "google", "groq", "openrouter", "github", "openai", "anthropic", "deepseek", "perplexity", "ollama", "lmstudio",
+];
 
 fn provider(id: &str) -> Result<Provider, String> {
     let p = |id, name, base, default_model, check| Provider {
@@ -83,6 +91,9 @@ fn provider(id: &str) -> Result<Provider, String> {
             models_url: Some("https://models.github.ai/catalog/models"),
             ..p("github", "GitHub Models", "https://models.github.ai/inference", "openai/gpt-4.1-mini", Check::Answer)
         },
+        // Signed in rather than keyed; the models are the account's own, in
+        // OpenAI's order, and the first is used until one is picked.
+        "chatgpt" => Provider { api: Api::ChatGpt, ..p("chatgpt", "ChatGPT", chatgpt::API_BASE, "", Check::Models) },
         "openai" => p("openai", "OpenAI", "https://api.openai.com/v1", "gpt-5-mini", Check::Models),
         "anthropic" => Provider {
             api: Api::Anthropic,
@@ -127,7 +138,7 @@ fn status(provider: &Provider) -> KeyStatus {
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::web_search::install_tls_provider();
         reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(60))
@@ -142,13 +153,17 @@ fn request(provider: &Provider, method: reqwest::Method, url: &str, key: Option<
     let request = client().request(method, url);
     match (provider.api, key) {
         (Api::Anthropic, Some(key)) => request.header("x-api-key", key).header("anthropic-version", "2026-10-21"),
-        (Api::OpenAi, Some(key)) => request.bearer_auth(key),
+        (Api::OpenAi | Api::ChatGpt, Some(key)) => request.bearer_auth(key),
         (_, None) => request,
     }
 }
 
-/// The saved key, or None for a local provider.
-fn key_for(provider: &Provider) -> Result<Option<String>, String> {
+/// The saved key, or None for a local provider; for ChatGPT, the sign-in's
+/// access token, renewed when it's due (`renew`: renewed anyway).
+async fn key_for(app: &AppHandle, provider: &Provider, renew: bool) -> Result<Option<String>, String> {
+    if provider.api == Api::ChatGpt {
+        return chatgpt::access_token(app, renew).await.map(Some);
+    }
     if provider.local {
         return Ok(None);
     }
@@ -160,7 +175,13 @@ fn key_for(provider: &Provider) -> Result<Option<String>, String> {
 /// The response, or a message to show: the provider's own reason when it
 /// gives one. `doing` finishes "couldn't ...", like "answer".
 async fn send(provider: &Provider, request: reqwest::RequestBuilder, doing: &str) -> Result<reqwest::Response, String> {
-    let response = request.send().await.map_err(|e| {
+    let response = reach(provider, request).await?;
+    check(provider, response, doing).await
+}
+
+/// Sends `request`; fails only when the provider can't be reached.
+async fn reach(provider: &Provider, request: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
+    request.send().await.map_err(|e| {
         if provider.local && e.is_connect() {
             format!("Couldn't reach {}. Is it running?", provider.name)
         } else if e.is_timeout() {
@@ -168,12 +189,20 @@ async fn send(provider: &Provider, request: reqwest::RequestBuilder, doing: &str
         } else {
             format!("Couldn't reach {}. Check your internet connection.", provider.name)
         }
-    })?;
+    })
+}
+
+/// The response when it's a success, else the message to show.
+async fn check(provider: &Provider, response: reqwest::Response, doing: &str) -> Result<reqwest::Response, String> {
     let status = response.status().as_u16();
     if status == 200 {
         return Ok(response);
     }
+    let request_id = response.headers().get("x-request-id").and_then(|v| v.to_str().ok()).map(String::from);
     let body: Value = response.json().await.unwrap_or_default();
+    if provider.api == Api::ChatGpt {
+        return Err(chatgpt::describe_error(status, &body, request_id.as_deref()));
+    }
     // { "error": { "message" } } for most; Google wraps it in a list.
     let reason = [&body["error"]["message"], &body[0]["error"]["message"], &body["error"], &body["message"]]
         .into_iter()
@@ -214,6 +243,16 @@ async fn list_models(provider: &Provider, key: Option<&str>) -> Result<Vec<Strin
         .json()
         .await
         .map_err(|_| format!("{} sent a model list Better Search couldn't read.", provider.name))?;
+    // { "models": [{ "slug", "visibility" }] }: the ones meant to be listed.
+    if provider.api == Api::ChatGpt {
+        let items = body["models"].as_array().map(Vec::as_slice).unwrap_or_default();
+        return Ok(items
+            .iter()
+            .filter(|m| m["visibility"] == "list")
+            .filter_map(|m| m["slug"].as_str())
+            .map(String::from)
+            .collect());
+    }
     // { "data": [{ "id" }] }, or GitHub's bare list.
     let items = body["data"].as_array().or(body.as_array()).map(Vec::as_slice).unwrap_or_default();
     Ok(items
@@ -237,7 +276,12 @@ fn pick_default(provider: &Provider, models: &[String]) -> Option<String> {
 
 #[tauri::command]
 pub fn ai_keys() -> Vec<KeyStatus> {
-    PROVIDERS.iter().filter_map(|id| provider(id).ok()).filter(|p| !p.local).map(|p| status(&p)).collect()
+    PROVIDERS
+        .iter()
+        .filter_map(|id| provider(id).ok())
+        .filter(|p| !p.local && p.api != Api::ChatGpt)
+        .map(|p| status(&p))
+        .collect()
 }
 
 /// Checks `key` with the provider (see `Check`), then saves it. Nothing is
@@ -247,6 +291,9 @@ pub async fn save_ai_key(provider: String, key: String) -> Result<KeyStatus, Str
     let provider = self::provider(&provider)?;
     if provider.local {
         return Err(format!("{} runs on this computer and needs no key.", provider.name));
+    }
+    if provider.api == Api::ChatGpt {
+        return Err("ChatGPT uses your sign-in, not a key.".into());
     }
     let key = key.trim();
     if key.is_empty() {
@@ -289,9 +336,9 @@ pub fn remove_ai_key(app: AppHandle, state: State<'_, SettingsState>, provider: 
 
 /// The models to suggest in the settings page.
 #[tauri::command]
-pub async fn ai_models(provider: String) -> Result<Vec<String>, String> {
+pub async fn ai_models(app: AppHandle, provider: String) -> Result<Vec<String>, String> {
     let provider = self::provider(&provider)?;
-    let key = key_for(&provider)?;
+    let key = key_for(&app, &provider, false).await?;
     list_models(&provider, key.as_deref()).await
 }
 
@@ -344,6 +391,7 @@ fn prompt(question: &str, sources: &[Source]) -> String {
 /// `stop_ai`) stops it; rejects with a message to show.
 #[tauri::command]
 pub async fn ask_ai(
+    app: AppHandle,
     provider: String,
     model: String,
     question: String,
@@ -352,7 +400,7 @@ pub async fn ask_ai(
 ) -> Result<(), String> {
     let asking = ASKING.fetch_add(1, Ordering::SeqCst) + 1;
     let provider = self::provider(&provider)?;
-    let key = key_for(&provider)?;
+    let mut key = key_for(&app, &provider, false).await?;
     let model = match model.trim() {
         "" => {
             let listed = if provider.default_model.is_empty() { list_models(&provider, key.as_deref()).await? } else { Vec::new() };
@@ -367,7 +415,7 @@ pub async fn ask_ai(
     };
     let user = prompt(question.trim(), &sources);
 
-    let post = match provider.api {
+    let post = |key: Option<&str>| match provider.api {
         Api::Anthropic => {
             let mut body = json!({
                 "model": model,
@@ -376,27 +424,42 @@ pub async fn ask_ai(
                 "system": system,
                 "messages": [{ "role": "user", "content": user }],
             });
-            let mut post = request(&provider, reqwest::Method::POST, &format!("{}/messages", provider.base), key.as_deref());
+            let mut post = request(&provider, reqwest::Method::POST, &format!("{}/messages", provider.base), key);
             if CLAUDE_FALLBACK_MODELS.contains(&model.as_str()) {
                 body["fallbacks"] = json!("default");
                 post = post.header("anthropic-beta", "server-side-fallback-2026-07-01");
             }
             post.json(&body)
         }
-        Api::OpenAi => request(&provider, reqwest::Method::POST, &format!("{}/chat/completions", provider.base), key.as_deref())
+        Api::OpenAi => request(&provider, reqwest::Method::POST, &format!("{}/chat/completions", provider.base), key)
             .json(&json!({
                 "model": model,
                 "stream": true,
                 "messages": [{ "role": "system", "content": system }, { "role": "user", "content": user }],
             })),
+        Api::ChatGpt => request(&provider, reqwest::Method::POST, &format!("{}/responses", provider.base), key).json(&json!({
+            "model": model,
+            "instructions": system,
+            "input": [{ "role": "user", "content": user }],
+            "store": false,
+            "stream": true,
+        })),
     };
-    let mut response = send(&provider, post, "answer").await?;
+    let mut response = reach(&provider, post(key.as_deref())).await?;
+    // ChatGPT turned the access token down: renewed once, then asked again.
+    if provider.api == Api::ChatGpt && response.status() == reqwest::StatusCode::UNAUTHORIZED && ASKING.load(Ordering::SeqCst) == asking {
+        key = key_for(&app, &provider, true).await?;
+        response = reach(&provider, post(key.as_deref())).await?;
+    }
+    let mut response = check(&provider, response, "answer").await?;
 
     // Server-sent events: "data: {...}" lines, split across chunks anywhere.
     let mut pending: Vec<u8> = Vec::new();
     let mut wrote = false;
     let mut sent_sources = !sources.is_empty();
     let mut refused = false;
+    // The Responses API's answer only counts once it says it's complete.
+    let mut completed = false;
     loop {
         if ASKING.load(Ordering::SeqCst) != asking {
             return Ok(());
@@ -416,6 +479,21 @@ pub async fn ask_ai(
                 continue;
             }
             let Ok(event) = serde_json::from_str::<Value>(data) else { continue };
+            if provider.api == Api::ChatGpt {
+                match event["type"].as_str().unwrap_or_default() {
+                    "response.completed" => completed = true,
+                    // A usage limit can also arrive here, after the answer began.
+                    "response.failed" => return Err(chatgpt::describe_error(0, &event["response"], None)),
+                    "error" => return Err(chatgpt::describe_error(0, &event, None)),
+                    "response.incomplete" => {
+                        return Err(match event["response"]["incomplete_details"]["reason"].as_str() {
+                            Some("content_filter") => "ChatGPT declined to answer that.".into(),
+                            _ => "ChatGPT stopped before finishing the answer.".into(),
+                        })
+                    }
+                    _ => {}
+                }
+            }
             if let Some(message) = event["error"]["message"].as_str() {
                 return Err(format!("{} couldn't answer: {message}", provider.name));
             }
@@ -430,6 +508,7 @@ pub async fn ask_ai(
                 }
                 // Reasoning ("reasoning_content") isn't shown.
                 Api::OpenAi => event["choices"][0]["delta"]["content"].as_str(),
+                Api::ChatGpt => (event["type"] == "response.output_text.delta").then(|| event["delta"].as_str()).flatten(),
             };
             if !sent_sources {
                 if let Some(found) = event["search_results"].as_array().filter(|r| !r.is_empty()) {
@@ -459,6 +538,9 @@ pub async fn ask_ai(
     }
     if refused && !wrote {
         return Err(format!("{} declined to answer that.", provider.name));
+    }
+    if provider.api == Api::ChatGpt && !completed {
+        return Err("The answer from ChatGPT was cut off. Ask again.".into());
     }
     if !wrote {
         return Err(format!("{} sent an empty answer.", provider.name));

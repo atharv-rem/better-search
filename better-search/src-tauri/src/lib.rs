@@ -11,6 +11,7 @@ use tauri_plugin_shell::{
 
 mod ai;
 mod calc;
+mod chatgpt;
 mod docx;
 mod images;
 mod logs;
@@ -1096,6 +1097,12 @@ fn shell_icon_png(path: &str) -> Option<Vec<u8>> {
         png
     };
 
+    // One at a time: SHGetFileInfoW on several threads at once returns no
+    // icon for most of them (the settings page's browsers, all loaded
+    // together, came back as globes but Aside's), and the page keeps a miss.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+
     unsafe {
         // SHGetFileInfoW needs COM, and this is a blocking-pool thread.
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
@@ -1685,6 +1692,11 @@ pub fn run() {
             ai::ai_models,
             ai::ask_ai,
             ai::stop_ai,
+            chatgpt::chatgpt_status,
+            chatgpt::chatgpt_sign_in,
+            chatgpt::chatgpt_cancel_sign_in,
+            chatgpt::chatgpt_sign_out,
+            chatgpt::chatgpt_welcomed,
             recent::add_recent_search,
             recent::clear_recent_searches,
             calc::calculate,

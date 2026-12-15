@@ -100,6 +100,8 @@
       nsExec::Exec 'cmdkey /delete:better-search/ai/anthropic'
       nsExec::Exec 'cmdkey /delete:better-search/ai/deepseek'
       nsExec::Exec 'cmdkey /delete:better-search/ai/perplexity'
+      ; The ChatGPT sign-in (chatgpt.rs) isn't in Credential Manager: it's
+      ; chatgpt.dat in the app's data folder, which goes with that folder.
 
       ; A search index moved to another drive (storage.rs). Only its own
       ; files, and the folder if that leaves it empty.

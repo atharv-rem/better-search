@@ -61,10 +61,19 @@ fn status(provider: &'static str) -> KeyStatus {
     KeyStatus { provider, hint }
 }
 
+/// Makes ring rustls's process-wide crypto provider, for this module's clients
+/// and ai's. rustls 0.23.48 deprecated ring's provider as it has no
+/// post-quantum key exchange, but aws-lc-rs, the one that has it, needs cmake
+/// and NASM to build, and the updater already uses ring. A no-op once set.
+pub(crate) fn install_tls_provider() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        install_tls_provider();
         reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
             // Nor through a redirect (see `is_local`).
@@ -156,7 +165,7 @@ fn is_local_v4(ip: std::net::Ipv4Addr) -> bool {
 fn api_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        install_tls_provider();
         reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())

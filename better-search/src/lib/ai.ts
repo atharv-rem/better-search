@@ -11,6 +11,8 @@ import deepSeekLogo from "@/assets/logos/deepseek.svg";
 import perplexityLogo from "@/assets/logos/perplexity.svg";
 import ollamaLogo from "@/assets/logos/ollama.svg";
 import lmStudioLogo from "@/assets/logos/lmstudio.svg";
+// OpenAI's approved Sign in with ChatGPT logo, bundled as published.
+import chatGptLogo from "@/assets/logos/chatgpt-white.svg";
 
 // Answers from an AI model with the user's own key, or a model on this
 // machine (ai.rs). As with web search, the keys stay in the shell.
@@ -19,8 +21,21 @@ import lmStudioLogo from "@/assets/logos/lmstudio.svg";
  *  keeps its key in; `model` is what's used until the user picks one (empty:
  *  the first the provider lists). `free`: has a free tier; `local`: runs on
  *  this machine, without a key. `logo` is bundled, never fetched; `mono`: it's
- *  drawn in black only, so it's inverted on a dark tile. */
+ *  drawn in black only, so it's inverted on a dark tile. `signIn`: used
+ *  through Sign in with ChatGPT and the user's plan, not a key (chatgpt.ts). */
 export const AI_PROVIDERS = [
+  {
+    id: "chatgpt",
+    name: "ChatGPT plan",
+    short: "ChatGPT",
+    keyUrl: "https://chatgpt.com/settings/usage",
+    env: [],
+    model: "",
+    free: false,
+    local: false,
+    signIn: true,
+    logo: chatGptLogo,
+  },
   {
     id: "google",
     name: "Google AI Studio",
@@ -143,7 +158,7 @@ export type AiProviderId = (typeof AI_PROVIDERS)[number]["id"];
 export type AiProvider = (typeof AI_PROVIDERS)[number];
 
 /** The ones with a key to save, for the keys table. */
-export const AI_KEY_PROVIDERS = AI_PROVIDERS.filter((p) => !p.local);
+export const AI_KEY_PROVIDERS = AI_PROVIDERS.filter((p) => !p.local && !("signIn" in p));
 
 export function aiProviderOf(id: string): AiProvider | null {
   return AI_PROVIDERS.find((p) => p.id === id) ?? null;

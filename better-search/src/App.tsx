@@ -33,6 +33,7 @@ import { backend, BackendError, type IndexProgress, type SearchResult } from "@/
 import { DEFAULT_SETTINGS, saveSettings, useSettings, webSearchLabel, webSearchUrl, type Settings } from "@/lib/settings";
 import { providerOf, webSearch, type WebResult } from "@/lib/web-search";
 import { aiProviderOf, askAi, stopAi, type AiProvider, type AiSource } from "@/lib/ai";
+import { CHATGPT_USAGE_URL } from "@/lib/chatgpt";
 
 type IndexState =
   | { kind: "checking" }
@@ -1137,31 +1138,53 @@ function App() {
               </div>
             ) : aiQuery !== null ? (
               <>
-                <button
-                  type="button"
-                  onClick={submitQuestion}
-                  className="flex w-full min-w-0 items-center gap-2 p-3 text-left text-[12px] leading-4"
-                >
-                  {aiProvider ? (
-                    <>
-                      <AiBadge provider={aiProvider} />
-                      <span className="truncate">
-                        {aiQuery ? `Ask ${aiProvider.short} “${aiQuery}”` : `Type a question to ask ${aiProvider.short}`}
-                      </span>
-                      {aiQuery && !aiShown && <span className={cn(shortcutPill, "ml-auto shrink-0")}>Enter</span>}
-                    </>
-                  ) : (
-                    <span className="truncate text-zinc-400">Choose an AI to ask in Settings → API keys</span>
+                <div className="flex min-w-0 items-center">
+                  <button
+                    type="button"
+                    onClick={submitQuestion}
+                    className="flex w-full min-w-0 flex-1 items-center gap-2 p-3 text-left text-[12px] leading-4"
+                  >
+                    {aiProvider ? (
+                      <>
+                        <AiBadge provider={aiProvider} />
+                        <span className="truncate">
+                          {aiQuery ? `Ask ${aiProvider.short} “${aiQuery}”` : `Type a question to ask ${aiProvider.short}`}
+                        </span>
+                        {aiQuery && !aiShown && <span className={cn(shortcutPill, "ml-auto shrink-0")}>Enter</span>}
+                      </>
+                    ) : (
+                      <span className="truncate text-zinc-400">Choose an AI to ask in Settings → API keys</span>
+                    )}
+                  </button>
+                  {/* OpenAI asks apps to show when the plan is in use, with a way to manage it. */}
+                  {aiProvider?.id === "chatgpt" && (
+                    <span className="flex shrink-0 items-center gap-1.5 pr-3 text-[11px] leading-4 text-zinc-500">
+                      Using ChatGPT plan
+                      <button type="button" onClick={() => openUrl(CHATGPT_USAGE_URL)} className="text-zinc-300 hover:text-white">
+                        Manage usage
+                      </button>
+                    </span>
                   )}
-                </button>
+                </div>
                 {aiShown && (
                   <div className="border-t border-white/[0.06]">
                     {aiShown.phase === "error" ? (
-                      <p role="alert" className="p-3 text-[12px] leading-4 text-zinc-400">
-                        {aiShown.message} <span className="text-zinc-500">
-                          <span className={shortcutPill}>Enter</span> asks again.
-                        </span>
-                      </p>
+                      <div className="flex items-start gap-3 p-3">
+                        <p role="alert" className="min-w-0 flex-1 text-[12px] leading-4 text-zinc-400">
+                          {aiShown.message} <span className="text-zinc-500">
+                            <span className={shortcutPill}>Enter</span> asks again.
+                          </span>
+                        </p>
+                        {aiProvider?.id === "chatgpt" && (
+                          <button
+                            type="button"
+                            onClick={() => openUrl(CHATGPT_USAGE_URL)}
+                            className="shrink-0 rounded-md bg-white px-2.5 py-1 text-[11px] leading-4 font-medium text-black hover:bg-white/90"
+                          >
+                            Manage usage
+                          </button>
+                        )}
+                      </div>
                     ) : (
                       <StreamedReply
                         key={aiShown.id}

@@ -26,6 +26,9 @@ Better Search reads your drives' file list once and keeps it up to date in the b
   - Searches open in your choice of Google, Bing, DuckDuckGo, Brave or a custom search URL, or go straight to Google AI Mode, ChatGPT, Claude or Perplexity as a question.
   - Pick the browser they open in. **Tab** switches browsers right in the search.
   - Bring your own API key for Exa, Firecrawl, TinyFish or Context.dev to see web results right in the search window. Your keys are kept in Windows Credential Manager, and the settings page shows each key's usage.
+- **Ask AI.** Start with `?` to ask a question; the answer streams in under the bar, and can cite web results.
+  - Use your ChatGPT Plus or Pro plan: choose **Continue with ChatGPT** in settings, with no API key. Manage what Better Search uses of your plan in ChatGPT's usage settings.
+  - Or bring your own key for Google AI Studio, Groq, OpenRouter, GitHub Models, OpenAI, Claude, DeepSeek or Perplexity, or use a model on your PC with Ollama or LM Studio.
 
 ### Snap mode
 
@@ -94,7 +97,7 @@ Better Search is a [Tauri](https://tauri.app) app: a Rust shell with a React int
 
 ## Privacy
 
-Everything stays on your computer except web search, which only runs once you add your own API key. See the [privacy policy](PRIVACY.md).
+Everything stays on your computer except web search and AI answers, which only run once you add your own API key or sign in with ChatGPT. See the [privacy policy](PRIVACY.md).
 
 ## Performance
 
@@ -107,3 +110,7 @@ Measured on a release build with an index of 213,000 files:
 | Alt+S until the window shows | about 30 ms |
 | Typing until results show | 120–170 ms, including a deliberate 100 ms pause while you type |
 | Full index of a drive (2 million file records) | about 10 seconds |
+
+## License
+
+[MIT](LICENSE). The bundled provider logos keep their own licenses ([lobe-icons](better-search/src/assets/logos/LOBE-ICONS-LICENSE.txt)); the ChatGPT logo is OpenAI's, used as its Sign in with ChatGPT guidelines allow.
