@@ -191,7 +191,7 @@ function ClipboardGroup({ settings, save }: { settings: Settings; save: Save }) 
   const kept = stats?.exists ? stats.clips : 0;
   const pinned = stats?.exists ? stats.pinned : 0;
   return (
-    <Group footer="Kept on this PC only, encrypted for your Windows account. Anything a password manager marks as private is never kept.">
+    <Group>
       <Row
         label="Clipboard history"
         description={

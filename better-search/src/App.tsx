@@ -85,6 +85,9 @@ type AiState = {
 };
 
 const SEARCH_DEBOUNCE_MS = 100;
+// How many clips the Clipboard list shows at first, and adds each time it's
+// scrolled near the end: drawing every row at once took tens of MB.
+const CLIP_PAGE = 25;
 
 /** The name a path ends in, as a file chip shows it. */
 const fileNameOf = (path: string) => path.split(/[\\/]/).pop() || path;
@@ -401,6 +404,10 @@ function App() {
   // The query `clips` came from; null until the first list is in.
   const [clipsFor, setClipsFor] = useState<string | null>(null);
   const [clipActive, setClipActive] = useState<number | null>(null);
+  // Whether there's more history past what's listed: it's listed CLIP_PAGE
+  // clips at a time, the next page asked for on scrolling near the end.
+  const [clipsMore, setClipsMore] = useState(false);
+  const clipsLoadingMore = useRef(false);
   const [clipEditing, setClipEditing] = useState<number | null>(null);
   const [clipError, setClipError] = useState<{ id: number; message: string } | null>(null);
   const clipSeq = useRef(0);
@@ -768,29 +775,52 @@ function App() {
       .catch(() => {});
   }, [calcQuery]);
 
-  /** Lists the clipboard history for the box's text; `keep` stays the
-   *  highlighted clip if it's still listed (after pinning moves it). */
-  const loadClips = useCallback((text: string, keep?: number) => {
-    const seq = ++clipSeq.current;
-    const started = performance.now();
-    return backend
-      .clips(text.trim(), 200)
-      .then((found) => {
-        if (seq !== clipSeq.current) return;
-        setSearchMs(Math.max(1, Math.round(performance.now() - started)));
-        setClips(found);
-        setClipsFor(text);
-        const at = keep === undefined ? -1 : found.findIndex((c) => c.id === keep);
-        setClipActive(at >= 0 ? at : found.length ? 0 : null);
-      })
-      .catch((err) => {
-        if (seq !== clipSeq.current) return;
-        console.error("Couldn't list the clipboard history:", err);
-        setClips([]);
-        setClipsFor(text);
-        setClipActive(null);
-      });
-  }, []);
+  /** Lists the first `limit` clips of the history for the box's text, and
+   *  highlights the one `active` picks from them (by default `keep`, if
+   *  it's still listed after pinning moved it, else the first). */
+  const loadClips = useCallback(
+    (text: string, keep?: number, limit = CLIP_PAGE, active?: (found: ClipItem[]) => number | null) => {
+      const seq = ++clipSeq.current;
+      const started = performance.now();
+      return backend
+        .clips(text.trim(), limit)
+        .then((found) => {
+          if (seq !== clipSeq.current) return;
+          setSearchMs(Math.max(1, Math.round(performance.now() - started)));
+          setClips(found);
+          setClipsFor(text);
+          setClipsMore(found.length >= limit);
+          const at = keep === undefined ? -1 : found.findIndex((c) => c.id === keep);
+          setClipActive(active ? active(found) : at >= 0 ? at : found.length ? 0 : null);
+        })
+        .catch((err) => {
+          if (seq !== clipSeq.current) return;
+          console.error("Couldn't list the clipboard history:", err);
+          setClips([]);
+          setClipsFor(text);
+          setClipsMore(false);
+          setClipActive(null);
+        })
+        .finally(() => {
+          if (seq === clipSeq.current) clipsLoadingMore.current = false;
+        });
+    },
+    []
+  );
+
+  /** The next page of the history, the list kept as it is above it; `next`
+   *  highlights the first new clip (ArrowDown off the end). */
+  const loadMoreClips = (next = false) => {
+    if (!clipsMore || clipsLoadingMore.current) return;
+    clipsLoadingMore.current = true;
+    const shown = clips.length;
+    const activeId = clipActive === null ? null : clips[clipActive]?.id;
+    loadClips(queryRef.current, undefined, shown + CLIP_PAGE, (found) => {
+      if (next) return found.length > shown ? shown : found.length ? found.length - 1 : null;
+      const at = activeId === null ? -1 : found.findIndex((c) => c.id === activeId);
+      return at >= 0 ? at : null;
+    });
+  };
 
   // Searched as you type, and again on every show: things were copied since.
   useEffect(() => {
@@ -798,8 +828,10 @@ function App() {
     setClipError(null);
     if (!clipMode || !clipboardOn || !shownAt) {
       clipSeq.current++;
+      clipsLoadingMore.current = false;
       setClips([]);
       setClipsFor(null);
+      setClipsMore(false);
       setClipActive(null);
       return;
     }
@@ -808,7 +840,8 @@ function App() {
   }, [clipMode, clipboardOn, query, shownAt, loadClips]);
 
   /** Enter (or a click) on a clip: back on the clipboard and pasted into the
-   *  app that was in front; Ctrl+Enter only copies it. Rust hides the window. */
+   *  app that was in front; Ctrl+C (or Ctrl+click) only copies it. Rust hides
+   *  the window. */
   const pickClip = (clip: ClipItem, copyOnly: boolean) => {
     invoke("clipboard_paste", { id: clip.id, paste: !copyOnly }).catch((err) => setClipError({ id: clip.id, message: String(err) }));
   };
@@ -821,7 +854,7 @@ function App() {
     } else if (action === "pin") {
       backend
         .pinClip(clip.id, !clip.pinned)
-        .then(() => loadClips(queryRef.current, clip.id))
+        .then(() => loadClips(queryRef.current, clip.id, Math.max(CLIP_PAGE, clips.length)))
         .catch(failed);
     } else {
       backend
@@ -1293,11 +1326,23 @@ function App() {
         e.stopPropagation();
         const step = e.key === "ArrowDown" ? 1 : -1;
         setClipError(null);
+        // Off the end of what's listed, onto the next page if there's more.
+        if (step === 1 && clipActive === clips.length - 1 && clipsMore) {
+          loadMoreClips(true);
+          return;
+        }
         setClipActive((i) => (i === null ? 0 : (i + step + clips.length) % clips.length));
       } else if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
-        if (current) pickClip(current, e.ctrlKey);
+        if (current) pickClip(current, false);
+      } else if (e.ctrlKey && !e.shiftKey && !e.altKey && key === "c") {
+        // Text selected in the box copies as usual; otherwise it's the clip.
+        const box = e.target as HTMLTextAreaElement | HTMLInputElement;
+        if (box.selectionStart !== box.selectionEnd || !current) return;
+        e.preventDefault();
+        e.stopPropagation();
+        pickClip(current, true);
       } else if (e.ctrlKey && !e.shiftKey && !e.altKey && (key === "p" || key === "k" || key === "d")) {
         // Ctrl+P would print, Ctrl+K and Ctrl+D do nothing in the box.
         e.preventDefault();
@@ -1811,6 +1856,7 @@ function App() {
                   onKeywordsSubmit={submitClipKeywords}
                   onKeywordsCancel={cancelClipKeywords}
                   rowError={clipError}
+                  onNearEnd={() => loadMoreClips()}
                   // Less the row of keys under the list.
                   maxHeight={resultsMaxHeight(screenHeight) - 30}
                 />

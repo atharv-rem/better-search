@@ -174,7 +174,7 @@ export function IndexingSection({ settings, save }: { settings: Settings; save: 
 
   return (
     <>
-      <StorageCard drives={included} index={indexLine} refreshKey={status?.indexed_at ?? 0} indexing={rebuild.kind === "indexing"} />
+      <StorageCard drives={included} index={indexLine} refreshKey={status ? status.indexed_at : null} indexing={rebuild.kind === "indexing"} />
 
       <Card title="Index" aside={status && status.indexed_at > 0 ? `Built ${timeAgo(status.indexed_at)}` : null}>
         <Row

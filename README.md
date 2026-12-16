@@ -16,7 +16,7 @@ Better Search reads your drives' file list once and keeps it up to date in the b
 - **File type filters.** Press **Tab** to narrow results to folders, documents, images, videos, audio, code, archives or apps.
 - **Previews.** See the highlighted result above the search bar: photos, video frames, PDF and Office pages, text and code files, and Word documents even without Office installed.
 - **Open or reveal.** **Enter** opens a result and **Ctrl+Enter** shows it in Explorer. You can swap the two in settings.
-- **Clipboard history.** The Clipboard pill under the bar (or Ctrl + Shift + V) lists what you copied, text and files, newest first. Type to search it, Enter pastes into the app you were in, Ctrl + Enter only copies. Pin clips to keep them on top (Ctrl + P) and give them your own keywords to find them by (Ctrl + K). It's kept on your PC, encrypted for your Windows account, and anything a password manager marks as private is never kept.
+- **Clipboard history.** The Clipboard pill under the bar (or Ctrl + Shift + V) lists what you copied, text and files, newest first. Type to search it, Enter pastes into the app you were in, Ctrl + C only copies. Pin clips to keep them on top (Ctrl + P) and give them your own keywords to find them by (Ctrl + K). It's kept on your PC, encrypted for your Windows account, and anything a password manager marks as private is never kept.
 - **Recent searches.** Your last searches are listed under the empty search box. You can turn this off, which also forgets the ones already kept.
 
 ### Typed in the search bar

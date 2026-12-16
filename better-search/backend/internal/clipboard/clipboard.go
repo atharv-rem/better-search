@@ -6,20 +6,20 @@
 // window message) and hands each new copy to Add; this package stores it.
 //
 // What was copied is often private, so nothing readable is written to disk:
-// each clip is encrypted for the signed-in Windows user (DPAPI) in
-// clipboard.db, next to the search index, and duplicates are found by a keyed
-// hash rather than by the text. The full-text index (FTS5) is built in memory
+// each clip is compressed and encrypted (see seal.go) in clipboard.db, next to
+// the search index, under a key only the signed-in Windows user can unlock
+// (DPAPI), and duplicates are found by a keyed hash rather than by the text. The full-text index (FTS5) is built in memory
 // from the decrypted clips when the history is first searched, and dropped
 // again with Close, which the app calls whenever its windows are hidden.
 package clipboard
 
 import (
 	"context"
+	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS clips (
     id      INTEGER PRIMARY KEY,
     hash    BLOB    NOT NULL UNIQUE,  -- HMAC of kind and text, with the key in meta
     kind    TEXT    NOT NULL,         -- KindText or KindFiles
-    data    BLOB    NOT NULL,         -- DPAPI-encrypted JSON of payload
+    data    BLOB    NOT NULL,         -- the payload, sealed (seal.go)
     pinned  INTEGER NOT NULL DEFAULT 0,
     created INTEGER NOT NULL,         -- unix ms, first copied
     used    INTEGER NOT NULL          -- unix ms, last copied (or pasted from the history)
@@ -123,8 +123,9 @@ type Store struct {
 
 	mu   sync.Mutex
 	db   *sql.DB
-	conn *sql.Conn // the one connection: the attached in-memory index lives on it
-	key  []byte    // for hash
+	conn *sql.Conn   // the one connection: the attached in-memory index lives on it
+	key  []byte      // for hash
+	aead cipher.AEAD // seals the clips, with the data key
 	// The decrypted clips' rows, by id, while the in-memory index is loaded;
 	// nil when it isn't.
 	items map[int64]*Item
@@ -168,44 +169,136 @@ func (s *Store) open(ctx context.Context, create bool) (*sql.Conn, error) {
 		db.Close()
 		return nil, fmt.Errorf("clipboard: create schema: %w", err)
 	}
-	key, err := loadKey(ctx, conn)
+	key, dataKey, err := loadKeys(ctx, conn)
+	if err == nil {
+		s.aead, err = newAEAD(dataKey)
+	}
+	if err == nil {
+		s.db, s.conn, s.key = db, conn, key
+		err = s.upgrade(ctx, conn)
+	}
 	if err != nil {
+		s.closeLocked()
 		conn.Close()
 		db.Close()
 		return nil, err
 	}
-	s.db, s.conn, s.key = db, conn, key
 	return conn, nil
 }
 
-// loadKey reads the hash key, making one the first time. A key that won't
-// decrypt means the file came from another Windows user or PC: none of its
-// clips can be read either, so they're dropped and a new key made.
-func loadKey(ctx context.Context, conn *sql.Conn) ([]byte, error) {
-	var sealed []byte
-	err := conn.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'hash_key'`).Scan(&sealed)
-	if err == nil {
-		if key, err := unprotect(sealed); err == nil {
-			return key, nil
+// loadKeys reads the hash key and the data key, making them the first time
+// (or, for a history from before the data key, just that one). A key that
+// won't decrypt means the file came from another Windows user or PC: none of
+// its clips can be read either, so they're dropped and new keys made.
+func loadKeys(ctx context.Context, conn *sql.Conn) (hashKey, dataKey []byte, err error) {
+	read := func(name string) (key []byte, foreign bool, err error) {
+		var sealed []byte
+		err = conn.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, name).Scan(&sealed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, false, nil
 		}
+		if err != nil {
+			return nil, false, err
+		}
+		key, err = unprotect(sealed)
+		return key, err != nil, nil
+	}
+	hashKey, foreignHash, err := read("hash_key")
+	if err != nil {
+		return nil, nil, err
+	}
+	dataKey, foreignData, err := read("data_key")
+	if err != nil {
+		return nil, nil, err
+	}
+	if foreignHash || foreignData {
 		log.Printf("WARN: The clipboard history was saved by another Windows user or on another PC, so it can't be " +
 			"read here; starting a new one.")
-		if _, err := conn.ExecContext(ctx, `DELETE FROM clips`); err != nil {
+		if _, err := conn.ExecContext(ctx, `DELETE FROM clips; DELETE FROM meta`); err != nil {
+			return nil, nil, err
+		}
+		hashKey, dataKey = nil, nil
+	}
+	newKey := func(name string) ([]byte, error) {
+		key := make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
 			return nil, err
 		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+		sealed, err := protect(key)
+		if err != nil {
+			return nil, err
+		}
+		_, err = conn.ExecContext(ctx, `INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`, name, sealed)
+		return key, err
 	}
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return nil, err
+	if hashKey == nil {
+		if hashKey, err = newKey("hash_key"); err != nil {
+			return nil, nil, err
+		}
 	}
-	sealed, err = protect(key)
+	if dataKey == nil {
+		if dataKey, err = newKey("data_key"); err != nil {
+			return nil, nil, err
+		}
+	}
+	return hashKey, dataKey, nil
+}
+
+// upgrade reseals clips saved by the first version, each its own DPAPI blob,
+// with the data key, once: they come out compressed and about 190 bytes
+// smaller each. A clip that won't decrypt is left as it is (load skips it).
+func (s *Store) upgrade(ctx context.Context, conn *sql.Conn) error {
+	rows, err := conn.QueryContext(ctx, `SELECT id FROM clips WHERE substr(data, 1, 1) NOT IN (?, ?)`,
+		[]byte{formatGCM}, []byte{formatGCMDeflate})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	_, err = conn.ExecContext(ctx, `INSERT OR REPLACE INTO meta (key, value) VALUES ('hash_key', ?)`, sealed)
-	return key, err
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(ids) == 0 {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `BEGIN`); err != nil {
+		return err
+	}
+	resealed := 0
+	for _, id := range ids {
+		var hash, data []byte
+		if err := conn.QueryRowContext(ctx, `SELECT hash, data FROM clips WHERE id = ?`, id).Scan(&hash, &data); err != nil {
+			conn.ExecContext(ctx, `ROLLBACK`)
+			return err
+		}
+		p, err := s.unseal(data, hash)
+		if err != nil {
+			continue
+		}
+		if data, err = s.seal(p, hash); err != nil {
+			conn.ExecContext(ctx, `ROLLBACK`)
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, `UPDATE clips SET data = ? WHERE id = ?`, data, id); err != nil {
+			conn.ExecContext(ctx, `ROLLBACK`)
+			return err
+		}
+		resealed++
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		conn.ExecContext(ctx, `ROLLBACK`)
+		return err
+	}
+	if resealed > 0 {
+		// Give the space the old rows took back to the disk.
+		conn.ExecContext(ctx, `VACUUM; PRAGMA wal_checkpoint(TRUNCATE)`)
+	}
+	return nil
 }
 
 // Close drops the in-memory index and the decrypted clips with it, and closes
@@ -227,6 +320,7 @@ func (s *Store) closeLocked() {
 		s.db = nil
 	}
 	s.key = nil
+	s.aead = nil
 }
 
 // Wipe deletes the whole history, pinned clips too, and its file.
@@ -248,24 +342,6 @@ func (s *Store) hash(c Clip) []byte {
 	mac.Write([]byte{0})
 	mac.Write([]byte(c.Text))
 	return mac.Sum(nil)
-}
-
-func seal(p payload) ([]byte, error) {
-	plain, err := json.Marshal(p)
-	if err != nil {
-		return nil, err
-	}
-	return protect(plain)
-}
-
-func unseal(data []byte) (payload, error) {
-	var p payload
-	plain, err := unprotect(data)
-	if err != nil {
-		return p, err
-	}
-	err = json.Unmarshal(plain, &p)
-	return p, err
 }
 
 // Add records a copy: a new clip, or the one with the same text moved to the
@@ -298,7 +374,7 @@ func (s *Store) Add(ctx context.Context, c Clip) error {
 		return err
 	}
 
-	data, err := seal(payload{Text: c.Text})
+	data, err := s.seal(payload{Text: c.Text}, h)
 	if err != nil {
 		return err
 	}
@@ -379,7 +455,7 @@ func (s *Store) load(ctx context.Context, conn *sql.Conn) error {
 		return fmt.Errorf("clipboard: build index: %w", err)
 	}
 	items := map[int64]*Item{}
-	rows, err := conn.QueryContext(ctx, `SELECT id, kind, data, pinned, created, used FROM clips`)
+	rows, err := conn.QueryContext(ctx, `SELECT id, hash, kind, data, pinned, created, used FROM clips`)
 	if err != nil {
 		conn.ExecContext(ctx, `DETACH DATABASE mem`)
 		return err
@@ -394,15 +470,15 @@ func (s *Store) load(ctx context.Context, conn *sql.Conn) error {
 		var (
 			id, created, used int64
 			kind              string
-			data              []byte
+			hash, data        []byte
 			pinned            bool
 		)
-		if err := rows.Scan(&id, &kind, &data, &pinned, &created, &used); err != nil {
+		if err := rows.Scan(&id, &hash, &kind, &data, &pinned, &created, &used); err != nil {
 			rows.Close()
 			conn.ExecContext(ctx, `DETACH DATABASE mem`)
 			return err
 		}
-		p, err := unseal(data)
+		p, err := s.unseal(data, hash)
 		if err != nil {
 			unreadable++
 			continue
@@ -528,19 +604,19 @@ func matchQuery(query string) string {
 	return strings.Join(terms, " AND ")
 }
 
-// row reads and decrypts one clip.
-func (s *Store) row(ctx context.Context, conn *sql.Conn, id int64) (string, payload, error) {
+// row reads and decrypts one clip, with its hash.
+func (s *Store) row(ctx context.Context, conn *sql.Conn, id int64) (string, []byte, payload, error) {
 	var kind string
-	var data []byte
-	err := conn.QueryRowContext(ctx, `SELECT kind, data FROM clips WHERE id = ?`, id).Scan(&kind, &data)
+	var hash, data []byte
+	err := conn.QueryRowContext(ctx, `SELECT kind, hash, data FROM clips WHERE id = ?`, id).Scan(&kind, &hash, &data)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", payload{}, ErrNotFound
+		return "", nil, payload{}, ErrNotFound
 	}
 	if err != nil {
-		return "", payload{}, err
+		return "", nil, payload{}, err
 	}
-	p, err := unseal(data)
-	return kind, p, err
+	p, err := s.unseal(data, hash)
+	return kind, hash, p, err
 }
 
 // Get is a clip's whole text, to put back on the clipboard.
@@ -554,7 +630,7 @@ func (s *Store) Get(ctx context.Context, id int64) (Clip, error) {
 	if conn == nil {
 		return Clip{}, ErrNotFound
 	}
-	kind, p, err := s.row(ctx, conn, id)
+	kind, _, p, err := s.row(ctx, conn, id)
 	return Clip{Kind: kind, Text: p.Text}, err
 }
 
@@ -601,12 +677,12 @@ func (s *Store) SetKeywords(ctx context.Context, id int64, keywords string) erro
 	if conn == nil {
 		return ErrNotFound
 	}
-	_, p, err := s.row(ctx, conn, id)
+	_, hash, p, err := s.row(ctx, conn, id)
 	if err != nil {
 		return err
 	}
 	p.Keywords = keywords
-	data, err := seal(p)
+	data, err := s.seal(p, hash)
 	if err != nil {
 		return err
 	}
@@ -667,7 +743,7 @@ func (s *Store) Clear(ctx context.Context) error {
 			return err
 		}
 	}
-	_, err = conn.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE); VACUUM`)
+	_, err = conn.ExecContext(ctx, `VACUUM; PRAGMA wal_checkpoint(TRUNCATE)`)
 	return err
 }
 

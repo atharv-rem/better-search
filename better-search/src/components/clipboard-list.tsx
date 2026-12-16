@@ -16,7 +16,7 @@ interface ClipboardListProps {
   clips: ClipItem[];
   activeIndex: number | null;
   onActiveIndexChange: (index: number | null) => void;
-  /** A click (Enter) pastes it; Ctrl+click (Ctrl+Enter) only copies it. */
+  /** A click (Enter) pastes it; Ctrl+click (Ctrl+C) only copies it. */
   onPick: (clip: ClipItem, copyOnly: boolean) => void;
   onAction: (clip: ClipItem, action: ClipAction) => void;
   /** The clip whose keywords are being typed in its row. */
@@ -27,14 +27,21 @@ interface ClipboardListProps {
   rowError: { id: number; message: string } | null;
   /** CSS pixels; the list scrolls beyond it. */
   maxHeight: number;
+  /** The list was scrolled to within a few rows of its end (or doesn't
+   *  fill its height): time for the next page. */
+  onNearEnd: () => void;
 }
+
+/** How close to the end, in CSS pixels (about three rows), the next page is
+ *  asked for. */
+const NEAR_END = 108;
 
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 
 /** The keys under the list, on one line. */
 const KEYS = [
   ["Enter", "paste"],
-  ["Ctrl+Enter", "copy"],
+  ["Ctrl+C", "copy"],
   ["Ctrl+P", "pin"],
   ["Ctrl+K", "keywords"],
   ["Ctrl+D", "delete"],
@@ -63,12 +70,20 @@ export function ClipboardList({
   onKeywordsCancel,
   rowError,
   maxHeight,
+  onNearEnd,
 }: ClipboardListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (activeIndex === null) return;
     listRef.current?.querySelector(`[data-index="${activeIndex}"]`)?.scrollIntoView({ block: "nearest" });
   }, [activeIndex]);
+
+  const checkNearEnd = () => {
+    const el = listRef.current;
+    if (el && el.scrollTop + el.clientHeight >= el.scrollHeight - NEAR_END) onNearEnd();
+  };
+  // A page that doesn't fill a tall window can't be scrolled to ask for more.
+  useEffect(checkNearEnd, [clips.length, maxHeight]);
 
   return (
     <>
@@ -77,6 +92,7 @@ export function ClipboardList({
         role="listbox"
         aria-label="Clipboard history"
         onMouseLeave={() => editingId === null && onActiveIndexChange(null)}
+        onScroll={checkNearEnd}
         className="flex flex-col overflow-y-auto p-1.5"
         style={{ maxHeight }}
       >
