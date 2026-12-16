@@ -109,6 +109,8 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Dwm",
     "Win32_Storage_FileSystem",
     "Win32_UI_Shell",
+    # Whether the mouse button is down, while a file may be dragged in.
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
 # Encodes shell icons; already pulled in by Tauri.

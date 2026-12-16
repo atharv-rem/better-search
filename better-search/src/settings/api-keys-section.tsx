@@ -17,6 +17,7 @@ import { describeUsage, PROVIDERS, useApiKeys, useUsage, type KeyStatus, type Pr
 import { AI_KEY_PROVIDERS, AI_PROVIDERS, useAiKeys, useAiModels, type AiProvider, type AiProviderId } from "@/lib/ai";
 import { ActionButton, Group, Row, Select, Switch } from "@/settings/controls";
 import { ChatGptCard } from "@/settings/chatgpt-card";
+import { OpenRouterCard } from "@/settings/openrouter-card";
 import { useChatGpt } from "@/lib/chatgpt";
 import { shortcutPill } from "@/lib/surface-classes";
 import { keepOpenFor } from "@/settings/keep-open";
@@ -101,7 +102,7 @@ function AiBadge({ provider }: { provider: Pick<AiProvider, "logo"> & { mono?: b
 /** Which AI answers questions typed after "?", with which model, and the
  *  keys for the providers that need one. */
 function AiSection({ settings, save, webProvider }: { settings: Settings; save: Save; webProvider: string | null }) {
-  const { keys, save: saveKey, remove } = useAiKeys();
+  const { keys, save: saveKey, remove, saved: keySaved } = useAiKeys();
   const chatGpt = useChatGpt();
   const chatGptReady = chatGpt.status?.account?.plan === true;
   const [error, setError] = useState<string | null>(null);
@@ -135,6 +136,14 @@ function AiSection({ settings, save, webProvider }: { settings: Settings; save: 
   return (
     <>
       <ChatGptCard chatGpt={chatGpt} onPlanReady={() => setAi({ provider: "chatgpt" })} />
+      <OpenRouterCard
+        hint={keys ? (keys.find((k) => k.provider === "openrouter")?.hint ?? null) : undefined}
+        onSignedIn={(status) => {
+          keySaved(status);
+          setAi({ provider: "openrouter" });
+        }}
+        onRemove={() => remove("openrouter")}
+      />
       <Group>
         <Row label="Answers from" description="The AI that answers your questions." error={error}>
           <Select

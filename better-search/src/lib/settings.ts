@@ -121,11 +121,13 @@ export function webSearchUrl(web: Settings["web"], text: string) {
   return template.split("%s").join(encodeURIComponent(text));
 }
 
-/** The web search row's text: an assistant is asked, anything else searches the web. */
+/** The web search row's text: an assistant is asked, an engine is searched by
+ *  name, a custom URL searches the web. */
 export function webSearchLabel(web: Settings["web"], text: string) {
   const engine = web.engine === "custom" ? undefined : SEARCH_ENGINES.find((e) => e.id === web.engine);
-  if (engine && "ask" in engine) return text ? `Ask ${engine.name} “${text}”` : `Type something to ask ${engine.name}`;
-  return text ? `Search the web for “${text}”` : "Type something to search the web";
+  if (engine && "ask" in engine) return text ? `Ask ${engine.name}` : `Type something to ask ${engine.name}`;
+  if (engine) return text ? `Search on ${engine.name}` : `Type something to search on ${engine.name}`;
+  return text ? "Search the web" : "Type something to search the web";
 }
 
 /** Saves the whole settings. Rejects with a message to show (a shortcut

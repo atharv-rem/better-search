@@ -5,7 +5,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { PhysicalSize } from "@tauri-apps/api/dpi";
 import { invoke } from "@tauri-apps/api/core";
-import { FileImageIcon, HardDriveIcon } from "@/lib/phosphor";
+import { CheckIcon, DriveSearchIcon, HardDriveIcon, ImagesIcon, ShieldCheckIcon, XIcon } from "./onboarding-icons";
+import type { NavIcon } from "@/lib/nav-icon";
 import { backend, BackendError, type IndexProgress } from "@/lib/backend";
 import { saveSettings, type Settings } from "@/lib/settings";
 import { diskSize, indexLocation, moveIndex, roomyDrives, type Drive, type IndexLocation } from "@/lib/storage";
@@ -299,6 +300,15 @@ function Intro({ title, children, alert }: { title: string; children: ReactNode;
   );
 }
 
+/** The screen's icon, in a tile above its heading. */
+function IconTile({ icon: Icon }: { icon: NavIcon }) {
+  return (
+    <span className="flex size-9 items-center justify-center rounded-xl bg-black/35 ring-1 ring-white/10">
+      <Icon size={18} />
+    </span>
+  );
+}
+
 /** Something went wrong, in a box that reads on the red. */
 function Notice({ children }: { children: ReactNode }) {
   return (
@@ -333,6 +343,7 @@ function Permission({ step, onAllow, onSkip }: { step: Step; onAllow: () => void
   const message = step.kind === "allow" ? step.message : undefined;
   return (
     <>
+      <IconTile icon={message ? XIcon : ShieldCheckIcon} />
       <Intro title="Allow administrator access">
         Better Search reads file names straight from your drives, so Windows will ask for permission next. Nothing leaves this computer.
       </Intro>
@@ -370,6 +381,7 @@ function Space({ step, onContinue, onSkip }: { step: Extract<Step, { kind: "spac
 
   return (
     <>
+      <IconTile icon={HardDriveIcon} />
       <Intro title={others.length > 0 ? `Your ${location.drive} drive is almost full` : "Not enough disk space"}>
         {step.message && `${step.message} `}
         Better Search needs about {diskSize(location.needed_bytes)} for its index, and {location.drive} has{" "}
@@ -378,30 +390,48 @@ function Space({ step, onContinue, onSkip }: { step: Extract<Step, { kind: "spac
       </Intro>
       {error && <Notice>{error}</Notice>}
       {others.length > 0 ? (
-        // One square tile per drive, side by side.
+        // One card per drive, side by side: its name, how full it is, and what's free.
         <div className="flex gap-2">
-          {others.slice(0, 3).map((d) => (
-            <button
-              key={d.letter}
-              type="button"
-              onClick={() => use(d.letter)}
-              disabled={moving !== null}
-              aria-label={`Keep the index on ${d.label || "Local Disk"} (${d.letter}), ${diskSize(d.free_bytes)} free`}
-              className={cn(
-                "flex size-19 flex-col justify-between rounded-xl bg-black/35 p-2 text-left ring-1 transition-colors hover:bg-black/50 disabled:pointer-events-none",
-                moving === d.letter ? "ring-white/60" : "ring-white/5",
-                moving !== null && moving !== d.letter && "opacity-50"
-              )}
-            >
-              <HardDriveIcon size={14} className="text-white/70" />
-              <span className="flex min-w-0 flex-col">
-                <span className="text-[13px] leading-4 font-semibold">{d.letter}</span>
-                <span className="truncate text-[10px] leading-3 text-white/70 tabular-nums">
-                  {moving === d.letter ? "Moving…" : `${diskSize(d.free_bytes)} free`}
+          {others.slice(0, 3).map((d) => {
+            const used = d.total_bytes > 0 ? 1 - d.free_bytes / d.total_bytes : 0;
+            const active = moving === d.letter;
+            return (
+              <button
+                key={d.letter}
+                type="button"
+                onClick={() => use(d.letter)}
+                disabled={moving !== null}
+                aria-label={`Keep the index on ${d.label || "Local Disk"} (${d.letter}), ${diskSize(d.free_bytes)} free`}
+                className={cn(
+                  "group flex w-24 flex-col gap-2.5 rounded-xl p-2.5 text-left outline-none disabled:pointer-events-none",
+                  "bg-linear-to-b from-[#2a0607]/90 to-[#140203]/90",
+                  "shadow-[inset_0_1px_0_rgb(255_255_255/0.09),0_0_0_1px_rgb(0_0_0/0.5),0_2px_4px_rgb(0_0_0/0.25),0_10px_20px_-8px_rgb(0_0_0/0.6)]",
+                  "transition-[translate,box-shadow,opacity,filter] duration-200 ease-out",
+                  "hover:-translate-y-0.5 hover:brightness-125 hover:shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_0_0_1px_rgb(255_255_255/0.14),0_4px_8px_rgb(0_0_0/0.3),0_16px_28px_-10px_rgb(0_0_0/0.7)]",
+                  "focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#5a0b0b]",
+                  active && "shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_0_0_1px_rgb(255_255_255/0.45),0_10px_20px_-8px_rgb(0_0_0/0.6)]",
+                  moving !== null && !active && "opacity-40"
+                )}
+              >
+                <span className="flex items-center justify-between">
+                  <HardDriveIcon size={16} className="text-white" />
+                  <span className="text-[13px] leading-4 font-semibold tracking-tight">{d.letter.replace(/:$/, "")}</span>
                 </span>
-              </span>
-            </button>
-          ))}
+                <span className="truncate text-[11px] leading-3.5 font-medium text-white/90">{d.label || "Local Disk"}</span>
+                <span className="flex flex-col gap-1.5">
+                  <span className="h-1 w-full overflow-hidden rounded-full bg-black/50 shadow-[inset_0_1px_1px_rgb(0_0_0/0.4)]">
+                    <span
+                      className={cn("block h-full rounded-full bg-linear-to-r from-white/70 to-white", active && "animate-pulse")}
+                      style={{ width: `${Math.max(4, Math.round(used * 100))}%` }}
+                    />
+                  </span>
+                  <span className="text-[10px] leading-3 whitespace-nowrap text-white/60 tabular-nums">
+                    {active ? "Moving…" : `${diskSize(d.free_bytes)} free`}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
         </div>
       ) : (
         <button type="button" onClick={onContinue} className={primary}>
@@ -420,6 +450,7 @@ function Indexing({ step }: { step: Extract<Step, { kind: "indexing" }> }) {
   const p = step.progress;
   return (
     <>
+      <IconTile icon={DriveSearchIcon} />
       <Intro title="Indexing your drives">This can take a few minutes on large drives. Keep this window open.</Intro>
       <div className="flex w-65 flex-col gap-2">
         <div
@@ -447,9 +478,7 @@ function Images({ onChoose }: { onChoose: (on: boolean) => void }) {
   const [saving, setSaving] = useState(false);
   return (
     <>
-      <span className="flex size-9 items-center justify-center rounded-xl bg-black/35 ring-1 ring-white/10">
-        <FileImageIcon size={18} />
-      </span>
+      <IconTile icon={ImagesIcon} />
       <Intro title="Search the text in your images?">
         Better Search can read the words in your screenshots and photos with Windows' own text recognition, so{" "}
         <span className="font-semibold text-white">\ elasticity</span> finds that quiz screenshot. It reads your Desktop,
@@ -479,6 +508,7 @@ function Images({ onChoose }: { onChoose: (on: boolean) => void }) {
 function Success({ count, images }: { count: number; images: boolean }) {
   return (
     <>
+      <IconTile icon={CheckIcon} />
       <Intro title="You're all set">
         {count > 0 ? `${count.toLocaleString()} files and folders are ready to search. ` : "Your drives are indexed and ready to search. "}
         {images && "Your images are being read in the background. "}
@@ -494,6 +524,7 @@ function Success({ count, images }: { count: number; images: boolean }) {
 function Failed({ message, onRetry, onSkip }: { message: string; onRetry: () => void; onSkip: () => void }) {
   return (
     <>
+      <IconTile icon={XIcon} />
       <Intro title="Indexing didn't finish" alert>
         {message}
       </Intro>

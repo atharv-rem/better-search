@@ -177,9 +177,21 @@ export interface AiSource {
   snippet: string;
 }
 
+/** What can be attached to a question for ChatGPT (Sign in with ChatGPT),
+ *  for the file picker. Keep in step with src-tauri/src/attachments.rs. */
+export const ATTACHABLE = {
+  max: 5,
+  extensions: [
+    "pdf", "png", "jpg", "jpeg", "webp", "gif",
+    "txt", "md", "markdown", "csv", "tsv", "json", "jsonl", "log", "xml", "html", "htm", "yaml", "yml", "toml", "ini", "cfg",
+    "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "kt", "c", "h", "cpp", "hpp", "cs", "css", "sql", "sh", "ps1",
+  ],
+};
+
 type AiEvent = { kind: "text"; text: string } | { kind: "sources"; sources: AiSource[] };
 
-/** Asks `provider` (`model` empty: its default), drawing on `sources`.
+/** Asks `provider` (`model` empty: its default), drawing on `sources` and
+ *  the files at `files` (ChatGPT sign-in only).
  *  `onText` gets each piece of the answer as it arrives; `onSources` the pages
  *  a provider searched itself. Resolves once the answer is complete (or
  *  stopped); rejects with a message to show. */
@@ -188,12 +200,13 @@ export function askAi(
   model: string,
   question: string,
   sources: AiSource[],
+  files: string[],
   onText: (text: string) => void,
   onSources: (sources: AiSource[]) => void
 ): Promise<void> {
   const onEvent = new Channel<AiEvent>();
   onEvent.onmessage = (e) => (e.kind === "text" ? onText(e.text) : onSources(e.sources));
-  return invoke<void>("ask_ai", { provider, model, question, sources, onEvent }).catch((err) => {
+  return invoke<void>("ask_ai", { provider, model, question, sources, files, onEvent }).catch((err) => {
     throw new Error(String(err));
   });
 }
@@ -242,5 +255,9 @@ export function useAiKeys() {
 
   const save = useCallback((provider: string, key: string) => change("save_ai_key", { provider, key }), [change]);
   const remove = useCallback((provider: string) => change("remove_ai_key", { provider }), [change]);
-  return { keys, save, remove };
+  /** Takes in a key saved elsewhere (Sign in with OpenRouter). */
+  const saved = useCallback((status: KeyStatus) => {
+    setKeys((ks) => ks && ks.map((k) => (k.provider === status.provider ? status : k)));
+  }, []);
+  return { keys, save, remove, saved };
 }

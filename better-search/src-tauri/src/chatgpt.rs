@@ -29,22 +29,15 @@ use std::{
 };
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use ring::{
-    digest,
-    rand::{SecureRandom, SystemRandom},
-    signature,
-};
+use ring::signature;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_log::log;
 use tauri_plugin_opener::OpenerExt;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
-    sync::Mutex,
-};
+use tokio::sync::Mutex;
 
+use crate::loopback;
 use crate::settings::{self, SettingsState};
 
 const ISSUER: &str = "https://auth.openai.com";
@@ -230,29 +223,13 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-fn random_bytes<const N: usize>() -> Result<[u8; N], String> {
-    let mut bytes = [0u8; N];
-    SystemRandom::new().fill(&mut bytes).map_err(|_| "Couldn't make a random value.".to_string())?;
-    Ok(bytes)
-}
-
-/// A fresh random value for `state`, `nonce` or the PKCE verifier (43
-/// characters of base64url, the shortest verifier PKCE allows).
-fn random_token() -> Result<String, String> {
-    Ok(URL_SAFE_NO_PAD.encode(random_bytes::<32>()?))
-}
-
 /// "urn:uuid:" and a random (version 4) UUID.
 fn new_host_id() -> Result<String, String> {
-    let mut b = random_bytes::<16>()?;
+    let mut b = loopback::random_bytes::<16>()?;
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
     Ok(format!("urn:uuid:{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32]))
-}
-
-fn pkce_challenge(verifier: &str) -> String {
-    URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, verifier.as_bytes()))
 }
 
 // ---------------------------------------------------------------------------
@@ -525,93 +502,6 @@ pub async fn chatgpt_status(app: AppHandle) -> Status {
     status_of(&load(&app))
 }
 
-/// What the browser sent back to the listener.
-struct Callback {
-    params: Vec<(String, String)>,
-    stream: TcpStream,
-}
-
-impl Callback {
-    fn get(&self, name: &str) -> Option<&str> {
-        self.params.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
-    }
-}
-
-/// Binds the callback listener: the usual port, else any free one.
-async fn listen() -> Result<(TcpListener, String), String> {
-    let listener = match TcpListener::bind(("127.0.0.1", PREFERRED_PORT)).await {
-        Ok(l) => l,
-        Err(_) => TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .map_err(|e| format!("Couldn't get ready for the ChatGPT sign-in: {e}"))?,
-    };
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    Ok((listener, format!("http://127.0.0.1:{port}{CALLBACK_PATH}")))
-}
-
-/// Waits for the browser to come back to the callback path; anything else
-/// (a favicon, a stray request) gets a 404. None when cancelled or timed out.
-async fn wait_for_callback(listener: &TcpListener, attempt: u64) -> Option<Callback> {
-    let deadline = tokio::time::Instant::now() + SIGN_IN_TIMEOUT;
-    loop {
-        if SIGNING_IN.load(Ordering::SeqCst) != attempt || tokio::time::Instant::now() >= deadline {
-            return None;
-        }
-        let Ok(Ok((mut stream, _))) = tokio::time::timeout(Duration::from_millis(500), listener.accept()).await else {
-            continue;
-        };
-        let Some(target) = read_request_target(&mut stream).await else { continue };
-        let Ok(url) = url::Url::parse(&format!("http://127.0.0.1{target}")) else { continue };
-        if url.path() != CALLBACK_PATH {
-            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
-            continue;
-        }
-        let params = url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
-        return Some(Callback { params, stream });
-    }
-}
-
-/// The path and query of a GET, from its request line.
-async fn read_request_target(stream: &mut TcpStream) -> Option<String> {
-    let mut buf = Vec::with_capacity(2048);
-    let mut chunk = [0u8; 2048];
-    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
-        if buf.len() > 16 * 1024 {
-            return None;
-        }
-        let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk)).await.ok()?.ok()?;
-        if n == 0 {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-    }
-    let text = String::from_utf8_lossy(&buf);
-    let mut words = text.lines().next()?.split_whitespace();
-    (words.next()? == "GET").then_some(())?;
-    words.next().filter(|t| t.starts_with('/')).map(String::from)
-}
-
-/// The page the browser shows once it's back.
-async fn reply(mut stream: TcpStream, ok: bool, message: &str) {
-    let escaped = message.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    let title = if ok { "You're signed in" } else { "Sign-in didn't finish" };
-    let body = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Better Search</title>\
-         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head>\
-         <body style=\"margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0a0a;color:#e4e4e7;\
-         font:14px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif\"><main style=\"max-width:420px;padding:24px;text-align:center\">\
-         <h1 style=\"font-size:18px;font-weight:600;color:#fff;margin:0 0 8px\">{title}</h1>\
-         <p style=\"margin:0;color:#a1a1aa\">{escaped}</p></main></body></html>"
-    );
-    let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
-         Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let _ = stream.write_all(response.as_bytes()).await;
-    let _ = stream.shutdown().await;
-}
-
 /// Signs in with ChatGPT in the default browser and waits for it to finish.
 /// `account`: the client ID of a saved account to sign in to again; None
 /// registers a new one. `reconsent`: asks the account in use again for
@@ -636,11 +526,11 @@ pub async fn chatgpt_sign_in(app: AppHandle, account: Option<String>, reconsent:
         (store.host_id.clone(), existing)
     };
 
-    let (listener, redirect_uri) = listen().await?;
-    let state = random_token()?;
-    let nonce = random_token()?;
-    let verifier = random_token()?;
-    let challenge = pkce_challenge(&verifier);
+    let (listener, redirect_uri) = loopback::listen(PREFERRED_PORT, CALLBACK_PATH, "the ChatGPT sign-in").await?;
+    let state = loopback::random_token()?;
+    let nonce = loopback::random_token()?;
+    let verifier = loopback::random_token()?;
+    let challenge = loopback::pkce_challenge(&verifier);
 
     let mut params: Vec<(&str, &str)> = vec![
         ("response_type", "code"),
@@ -677,7 +567,7 @@ pub async fn chatgpt_sign_in(app: AppHandle, account: Option<String>, reconsent:
         .open_url(authorize.as_str(), None::<&str>)
         .map_err(|_| "Couldn't open your browser to sign in.".to_string())?;
 
-    let Some(callback) = wait_for_callback(&listener, attempt).await else {
+    let Some(callback) = loopback::wait_for_callback(&listener, CALLBACK_PATH, &SIGNING_IN, attempt, SIGN_IN_TIMEOUT).await else {
         return Err(if SIGNING_IN.load(Ordering::SeqCst) == attempt {
             "The sign-in timed out. Try again.".into()
         } else {
@@ -694,13 +584,13 @@ pub async fn chatgpt_sign_in(app: AppHandle, account: Option<String>, reconsent:
         Ok(_) => (true, "You can close this tab and return to Better Search.".to_string()),
         Err(e) => (false, format!("{e} You can close this tab and return to Better Search.")),
     };
-    reply(callback.stream, page.0, &page.1).await;
+    loopback::reply(callback.stream, page.0, &page.1).await;
     result
 }
 
 async fn finish_sign_in(
     app: &AppHandle,
-    callback: &Callback,
+    callback: &loopback::Callback,
     state: &str,
     nonce: &str,
     verifier: &str,
@@ -998,13 +888,6 @@ mod tests {
         assert_eq!(&uuid[14..15], "4");
         assert!(matches!(&uuid[19..20], "8" | "9" | "a" | "b"));
         assert_ne!(new_host_id().unwrap(), id);
-    }
-
-    #[test]
-    fn pkce_matches_the_rfc_example() {
-        // RFC 7636, appendix B.
-        assert_eq!(pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
-        assert_eq!(random_token().unwrap().len(), 43);
     }
 
     #[test]

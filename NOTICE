@@ -49,6 +49,9 @@ Some bundled files keep their own licenses:
   (SIL Open Font License 1.1).
 - The provider logos from lobe-icons:
   better-search/src/assets/logos/LOBE-ICONS-LICENSE.txt (MIT).
+- The X logo, better-search/src/assets/logos/x.svg, from Simple Icons
+  (https://simpleicons.org, simple-icons 16.41.0, CC0 1.0). The logo is a
+  trademark of X Corp.
 - The UI components in better-search/src/components/ui/, generated from
   shadcn/ui (https://ui.shadcn.com, MIT).
 - better-search/src/components/arc-bands.tsx, after opensourceui.in's

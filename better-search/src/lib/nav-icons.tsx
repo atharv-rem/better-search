@@ -9,10 +9,21 @@
 import { navIcon } from "@/lib/nav-icon";
 
 export type { NavIcon, NavIconProps } from "@/lib/nav-icon";
-export { CheckNavIcon, ClipboardNavIcon, GearNavIcon, RamNavIcon, RefreshNavIcon } from "@/lib/window-icons";
+export {
+  AskNavIcon,
+  CheckNavIcon,
+  ClipboardNavIcon,
+  FileSearchNavIcon,
+  GearNavIcon,
+  GlobeNavIcon,
+  MagnifierNavIcon,
+  PlusNavIcon,
+  RamNavIcon,
+  RefreshNavIcon,
+} from "@/lib/window-icons";
 
 const files = import.meta.glob<string>(
-  ["../assets/icons/nav/*.svg", "!../assets/icons/nav/{gear,ram,check,clipboard,refresh}.svg"],
+  ["../assets/icons/nav/*.svg", "!../assets/icons/nav/{gear,ram,check,clipboard,refresh,magnifier,globe,file-search,ask,ai-art,plus,shield-check,drive-search,x,globe-search}.svg"],
   { query: "?raw", import: "default", eager: true }
 );
 
@@ -20,8 +31,6 @@ const icon = (name: string) => navIcon(files, name);
 
 export const HouseNavIcon = icon("house");
 export const HardDriveNavIcon = icon("hard-drive");
-export const MagnifierNavIcon = icon("magnifier");
-export const GlobeNavIcon = icon("globe");
 export const TerminalNavIcon = icon("terminal");
 export const KeyNavIcon = icon("key");
 export const WrenchNavIcon = icon("wrench");
@@ -30,8 +39,6 @@ export const UpdateNavIcon = icon("update");
 export const PowerNavIcon = icon("power");
 export const FileNavIcon = icon("file");
 export const SnapNavIcon = icon("snap");
-export const FileSearchNavIcon = icon("file-search");
-export const AskNavIcon = icon("ask");
 export const CalculatorNavIcon = icon("calculator");
 export const LinkNavIcon = icon("link");
 export const StopwatchNavIcon = icon("stopwatch");
@@ -47,7 +54,6 @@ export const HistoryNavIcon = icon("history");
 export const TrashNavIcon = icon("trash");
 export const ResetNavIcon = icon("reset");
 export const MinusNavIcon = icon("minus");
-export const PlusNavIcon = icon("plus");
 export const ResizeNavIcon = icon("resize");
 export const FolderNavIcon = icon("folder");
 export const CrossNavIcon = icon("cross");

@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{ipc::Channel, AppHandle, State};
 
+use crate::attachments;
 use crate::chatgpt;
 use crate::settings::{self, SettingsState};
 use crate::web_search::vault;
@@ -230,6 +231,16 @@ fn is_chat_model(id: &str) -> bool {
     !NOT_CHAT.iter().any(|word| id.contains(word))
 }
 
+/// A model that can only answer with a tool call, never with text: OpenRouter
+/// lists some (its `supported_parameters` are just `tools` and
+/// `tool_choice`), and they turn down a plain question.
+fn only_calls_tools(model: &Value) -> bool {
+    let Some(params) = model["supported_parameters"].as_array().filter(|p| !p.is_empty()) else {
+        return false;
+    };
+    params.iter().all(|p| matches!(p.as_str(), Some("tools" | "tool_choice")))
+}
+
 /// The chat models `key` can use, in the provider's order.
 async fn list_models(provider: &Provider, key: Option<&str>) -> Result<Vec<String>, String> {
     let url = match provider.models_url {
@@ -260,6 +271,7 @@ async fn list_models(provider: &Provider, key: Option<&str>) -> Result<Vec<Strin
     let items = body["data"].as_array().or(body.as_array()).map(Vec::as_slice).unwrap_or_default();
     Ok(items
         .iter()
+        .filter(|m| !only_calls_tools(m))
         .filter_map(|m| m["id"].as_str())
         // Google's are "models/gemini-…"; its chat completions take them without.
         .map(|id| id.trim_start_matches("models/").to_string())
@@ -291,7 +303,12 @@ pub fn ai_keys() -> Vec<KeyStatus> {
 /// saved when the provider turns it down.
 #[tauri::command]
 pub async fn save_ai_key(provider: String, key: String) -> Result<KeyStatus, String> {
-    let provider = self::provider(&provider)?;
+    check_and_save(&provider, &key).await
+}
+
+/// `save_ai_key`, also for a key that comes from a sign-in (openrouter.rs).
+pub(crate) async fn check_and_save(provider: &str, key: &str) -> Result<KeyStatus, String> {
+    let provider = self::provider(provider)?;
     if provider.local {
         return Err(format!("{} runs on this computer and needs no key.", provider.name));
     }
@@ -399,10 +416,17 @@ pub async fn ask_ai(
     model: String,
     question: String,
     sources: Vec<Source>,
+    // Paths of files to send with the question: ChatGPT sign-in only.
+    files: Option<Vec<String>>,
     on_event: Channel<AiEvent>,
 ) -> Result<(), String> {
     let asking = ASKING.fetch_add(1, Ordering::SeqCst) + 1;
     let provider = self::provider(&provider)?;
+    let files = files.unwrap_or_default();
+    if !files.is_empty() && provider.api != Api::ChatGpt {
+        return Err("Attaching files works with Sign in with ChatGPT only.".into());
+    }
+    let attached = attachments::parts(files).await?;
     let mut key = key_for(&app, &provider, false).await?;
     let model = match model.trim() {
         "" => {
@@ -417,6 +441,14 @@ pub async fn ask_ai(
         INSTRUCTIONS.to_string() + CITING
     };
     let user = prompt(question.trim(), &sources);
+    // The files first, then the question about them.
+    let content = if attached.is_empty() {
+        json!(user)
+    } else {
+        let mut parts = attached;
+        parts.push(json!({ "type": "input_text", "text": user }));
+        Value::Array(parts)
+    };
 
     let post = |key: Option<&str>| match provider.api {
         Api::Anthropic => {
@@ -443,7 +475,7 @@ pub async fn ask_ai(
         Api::ChatGpt => request(&provider, reqwest::Method::POST, &format!("{}/responses", provider.base), key).json(&json!({
             "model": model,
             "instructions": system,
-            "input": [{ "role": "user", "content": user }],
+            "input": [{ "role": "user", "content": content }],
             "store": false,
             "stream": true,
         })),
@@ -585,6 +617,15 @@ mod tests {
         assert_eq!(pick_default(&p, &listed).as_deref(), Some("meta-llama/llama-3.3-70b-instruct:free"));
         assert_eq!(pick_default(&provider("ollama").unwrap(), &["llama3.2".into()]).as_deref(), Some("llama3.2"));
         assert_eq!(pick_default(&provider("ollama").unwrap(), &[]), None);
+    }
+
+    #[test]
+    fn skips_models_that_only_call_tools() {
+        assert!(only_calls_tools(&json!({ "id": "scaledown/toolcall-fast:free", "supported_parameters": ["tool_choice", "tools"] })));
+        assert!(!only_calls_tools(&json!({ "id": "a:free", "supported_parameters": ["max_tokens", "tools", "tool_choice"] })));
+        // Other providers don't say.
+        assert!(!only_calls_tools(&json!({ "id": "gpt-5-mini" })));
+        assert!(!only_calls_tools(&json!({ "id": "x", "supported_parameters": [] })));
     }
 
     #[test]

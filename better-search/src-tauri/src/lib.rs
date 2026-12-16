@@ -13,12 +13,15 @@ use tauri_plugin_shell::{
 };
 
 mod ai;
+mod attachments;
 mod calc;
 mod chatgpt;
 mod docx;
 mod file_actions;
 mod images;
 mod logs;
+mod loopback;
+mod openrouter;
 mod recent;
 mod settings;
 mod snap;
@@ -698,6 +701,25 @@ fn resize_window(window: WebviewWindow, width: u32, height: u32, bar_top: i32, b
 #[tauri::command]
 fn hide_window(window: WebviewWindow) {
     hide_search(&window);
+}
+
+/// Whether the primary mouse button is held down, anywhere on screen. When
+/// the search window loses focus to a press in another app, that press may be
+/// the start of dragging a file onto it (Explorer), so the page keeps the
+/// window up until the button is let go.
+#[tauri::command]
+fn primary_button_down() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+        // GetAsyncKeyState reads the physical buttons: with them swapped,
+        // the primary one is the right.
+        let primary = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        (unsafe { GetAsyncKeyState(primary.0 as i32) } as u16 & 0x8000) != 0
+    }
+    #[cfg(not(windows))]
+    false
 }
 
 /// The page calls this once it has loaded and mounted. Only then is the
@@ -1654,6 +1676,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             resize_window,
             hide_window,
+            primary_button_down,
             search_ready,
             backend_request,
             search_state,
@@ -1703,6 +1726,9 @@ pub fn run() {
             chatgpt::chatgpt_cancel_sign_in,
             chatgpt::chatgpt_sign_out,
             chatgpt::chatgpt_welcomed,
+            openrouter::openrouter_sign_in,
+            openrouter::openrouter_cancel_sign_in,
+            openrouter::openrouter_key_page,
             recent::add_recent_search,
             recent::clear_recent_searches,
             calc::calculate,

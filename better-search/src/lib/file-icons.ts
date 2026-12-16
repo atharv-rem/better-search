@@ -127,3 +127,8 @@ export function iconOf(result: SearchResult): FileIconSpec {
   if (result.type === "directory") return FOLDER;
   return BY_EXTENSION[extensionOf(result.name)] ?? GROUP_ICON[groupOf(result)];
 }
+
+/** A file's icon from its name alone: the files attached to a question. */
+export function iconOfName(name: string): FileIconSpec {
+  return iconOf({ name, type: "file" } as SearchResult);
+}

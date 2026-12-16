@@ -6,8 +6,10 @@ import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowSquareOutIcon, CaretDownIcon, CheckIcon, ClockCounterClockwiseIcon } from "@/lib/phosphor";
-import { GearNavIcon, RamNavIcon } from "@/lib/window-icons";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { ArrowSquareOutIcon, CaretDownIcon, CheckIcon, ClockCounterClockwiseIcon, PlusIcon } from "@/lib/phosphor";
+import { GearNavIcon, RamNavIcon, XNavIcon } from "@/lib/window-icons";
+import { nestedRadius, useShape } from "@/lib/shape-context";
 import { GlobalSearchIcon } from "@/components/global-search-icon";
 import { TimeIcon } from "@/components/stat-icons";
 import { BrowserIcon, DEFAULT_BROWSER, type BrowserOption } from "@/components/browser-icon";
@@ -25,17 +27,29 @@ import { ROW_ACTIONS, SearchResults, type RowAction } from "@/components/search-
 import { WebResults } from "@/components/web-results";
 import { StreamedReply } from "@/components/streamed-reply";
 import { TypeFilter } from "@/components/type-filter";
+import { ModePills, SEARCH_MODES, type SearchMode } from "@/components/mode-pills";
 import { SnapHeader, WindowList } from "@/components/snap-picker";
 import { useSnap } from "@/hooks/use-snap";
 import { countGroups, groupOf, type FileGroup } from "@/lib/file-groups";
 import { appsMatching, installedApps, type InstalledApp } from "@/lib/snap";
 import { cn } from "@/lib/utils";
+import { iconOfName } from "@/lib/file-icons";
 import { usePendingUpdate } from "@/lib/update";
 import { panelShadow, shortcutPill } from "@/lib/surface-classes";
 import { backend, BackendError, type IndexProgress, type SearchResult } from "@/lib/backend";
-import { DEFAULT_SETTINGS, saveSettings, useSettings, webSearchLabel, webSearchUrl, type Settings } from "@/lib/settings";
-import { providerOf, webSearch, type WebResult } from "@/lib/web-search";
-import { aiProviderOf, askAi, stopAi, type AiProvider, type AiSource } from "@/lib/ai";
+import {
+  DEFAULT_SETTINGS,
+  saveSettings,
+  SEARCH_ENGINES,
+  useSettings,
+  webSearchLabel,
+  webSearchUrl,
+  type SearchEngineId,
+  type Settings,
+} from "@/lib/settings";
+import { PROVIDERS, providerOf, webSearch, type KeyStatus, type ProviderId, type WebResult } from "@/lib/web-search";
+import { ENGINE_LOGOS } from "@/lib/engine-logos";
+import { aiProviderOf, askAi, ATTACHABLE, stopAi, type AiProvider, type AiSource } from "@/lib/ai";
 import { CHATGPT_USAGE_URL } from "@/lib/chatgpt";
 
 type IndexState =
@@ -62,11 +76,18 @@ type AiState = {
   phase: "reading" | "streaming" | "done" | "error";
   answer: string;
   sources: AiSource[];
+  /** The paths of the files sent with the question. */
+  files: string[];
   /** Why there's no answer, for "error". */
   message?: string;
 };
 
 const SEARCH_DEBOUNCE_MS = 100;
+
+/** The name a path ends in, as a file chip shows it. */
+const fileNameOf = (path: string) => path.split(/[\\/]/).pop() || path;
+
+const sameFiles = (a: string[], b: string[]) => a.length === b.length && a.every((f, i) => f === b[i]);
 
 /** Recent searches listed: file searches under the empty search box, web
  *  searches ("/ cats") under the web-search row while only "/" is typed. */
@@ -127,6 +148,22 @@ function AiBadge({ provider }: { provider: AiProvider }) {
   );
 }
 
+/** A search engine's or provider's logo, on the same white tile as the web
+ *  results ones. */
+/** An attached file's type icon, as its row in the results shows it. */
+function AttachedIcon({ name }: { name: string }) {
+  const { Icon, color } = iconOfName(name);
+  return <Icon size={12} weight="duotone" color={color} className="shrink-0" />;
+}
+
+function LogoTile({ src }: { src: string }) {
+  return (
+    <span className="grid size-4 shrink-0 place-items-center rounded-[4px] bg-white">
+      <img src={src} alt="" className="size-3 object-contain" draggable={false} />
+    </span>
+  );
+}
+
 /** What came of the newest content search, for the query it was for. */
 type ContentState = { query: string; kind: "done" | "off" | "failed" };
 
@@ -163,8 +200,9 @@ const RECENT_WEB_PREFIX = "/";
 /** Every icon in the web-search row and its browser menu, in pixels. */
 const ROW_ICON_SIZE = 16;
 
-/** Height of one menu item (16px line with py-1), for sizing the window. */
-const BROWSER_ITEM_HEIGHT = 24;
+/** How much of the web-search menu the frame's bottom padding already holds
+ *  (its p-1, border and 4px offset), so the window grows by only the rest. */
+const BROWSER_MENU_OVERLAP = 14;
 
 /** The web-search row (p-3 around a 16px line), above a provider's results. */
 const WEB_ROW_HEIGHT = 40;
@@ -188,9 +226,9 @@ const PREVIEW_SIZE = 112;
 const ABOVE_BAR = PREVIEW_SIZE + 8;
 /** The bar with one line typed. */
 const BAR_HEIGHT = 72;
-/** From the bar's bottom to the results list's top: the type filter row (mt-1.5,
- *  p-0.5 and 22px pills) and the panel's mt-2. */
-const BAR_TO_RESULTS = 32 + 8;
+/** From the bar's bottom to the results list's top: the mode pills and the
+ *  type filter rows (each mt-1.5, p-0.5 and 22px pills) and the panel's mt-2. */
+const BAR_TO_RESULTS = 32 + 32 + 8;
 /** A result row (search-results.tsx h-9) and the list's p-1.5 top and bottom. */
 const RESULT_ROW = 36;
 const RESULTS_PADDING = 12;
@@ -285,7 +323,11 @@ function useMemoryUsage(shownAt: number) {
   return mb;
 }
 
+// The search bar's padding (p-[5px] below): what sits inside it is this far from its edge.
+const BAR_INSET = 5;
+
 function App() {
+  const shape = useShape();
   const [shownAt, setShownAt] = useState(0); // bumps on every Alt+S
   const memoryMb = useMemoryUsage(shownAt);
   // Null until the page has its first; refreshed on every show.
@@ -361,6 +403,31 @@ function App() {
     webQuery !== null ? urlOf(webQuery) : calcQuery === null && contentQuery === null && aiQuery === null ? urlOf(query) : null;
   const [contentState, setContentState] = useState<ContentState | null>(null);
   const contentShown = contentQuery && contentState?.query === contentQuery ? contentState.kind : null;
+  // The mode pills under the bar. The query still starts with the mode's
+  // shortcut ("/cats" is a web search), so typing one still switches; the box
+  // shows only what comes after it, and Tab or a pill swaps the shortcut.
+  const mode: SearchMode =
+    webQuery !== null ? "web" : contentQuery !== null ? "inside" : aiQuery !== null ? "ai" : "files";
+  const prefixOf = (m: SearchMode) => (m === "web" ? trigger : m === "inside" ? contentTrigger : m === "ai" ? aiTrigger : "");
+  const boxText = query.slice(prefixOf(mode).length);
+  /** What's typed in the box, kept after the current mode's shortcut. A
+   *  shortcut typed at the start of a file search switches to its mode; the
+   *  space after it ("/ cats") goes, as the box no longer shows the shortcut. */
+  const setBoxText = (text: string) => {
+    if (mode === "files") {
+      // Same order as the shortcuts are read in above.
+      const typed = SEARCH_MODES.find((m) => m !== "files" && prefixOf(m) && text.startsWith(prefixOf(m)));
+      if (typed) {
+        setQuery(prefixOf(typed) + text.slice(prefixOf(typed).length).trimStart());
+        return;
+      }
+    }
+    setQuery(prefixOf(mode) + text);
+  };
+  const switchMode = (m: SearchMode) => {
+    setQuery(prefixOf(m) + boxText);
+    searchRef.current?.querySelector("textarea")?.focus();
+  };
   const rememberRecent = settings.search.remember_recent;
   const recentFiles = useMemo(() => recent.filter((q) => !q.startsWith(RECENT_WEB_PREFIX)).slice(0, RECENT_SHOWN), [recent]);
   const recentWeb = useMemo(() => recent.filter((q) => q.startsWith(RECENT_WEB_PREFIX)).slice(0, RECENT_SHOWN), [recent]);
@@ -378,7 +445,35 @@ function App() {
   }, [showRecentFiles]);
   // With a provider, web searches show their results here; without, they open
   // in the browser.
-  const provider = providerOf(settings.web.provider);
+  // Local too, so the arrows can step through providers faster than the save
+  // comes back (as the browser is).
+  const [savedProvider, setSavedProvider] = useState(settings.web.provider);
+  useEffect(() => setSavedProvider(settings.web.provider), [settings.web.provider]);
+  const provider = providerOf(savedProvider);
+  // The providers with a key saved, offered in the web-search menu. Asked
+  // again on each show and each time the menu opens, as keys are added in
+  // settings while this window stays loaded.
+  const [keyedProviders, setKeyedProviders] = useState<ProviderId[]>([]);
+  const loadKeyedProviders = useCallback(() => {
+    invoke<KeyStatus[]>("api_keys")
+      .then((keys) => setKeyedProviders(PROVIDERS.filter((p) => keys.some((k) => k.provider === p.id && k.hint)).map((p) => p.id)))
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (shownAt) loadKeyedProviders();
+  }, [shownAt, loadKeyedProviders]);
+  // The open menu's full height, for the room the window makes under the bar
+  // for it: it lists browsers and, for a web search, engines and providers.
+  const [menuHeight, setMenuHeight] = useState(0);
+  useEffect(() => {
+    if (!browserMenuOpen) return;
+    const frame = requestAnimationFrame(() => {
+      const menu = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]');
+      // Less the gap the row under the bar already gives it.
+      if (menu) setMenuHeight(Math.max(0, menu.scrollHeight - BROWSER_MENU_OVERLAP));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [browserMenuOpen, keyedProviders]);
   const [webState, setWebState] = useState<WebState>({ kind: "idle" });
   const [webActive, setWebActive] = useState<number | null>(null);
   const webSeq = useRef(0);
@@ -388,15 +483,24 @@ function App() {
   const aiModel = aiProvider ? (settings.ai.models[aiProvider.id] ?? "") : "";
   const [aiState, setAiState] = useState<AiState | null>(null);
   const aiSeq = useRef(0);
-  // Typing on hides the answer; an unfinished one stops, as it costs.
-  const aiShown = aiState && aiState.question === aiQuery ? aiState : null;
+  // Files go with questions to ChatGPT (Sign in with ChatGPT) only: inside
+  // the request, as the plan's route has no upload API (attachments.rs).
+  const canAttach = aiProvider?.id === "chatgpt";
+  const [attached, setAttached] = useState<string[]>([]);
+  const sentFiles = canAttach ? attached : [];
+  // While the file picker is open: the window losing focus to it stays up.
+  const picking = useRef(false);
+  // Typing on (or changing the files) hides the answer; an unfinished one
+  // stops, as it costs.
+  const aiCurrent = (s: AiState) => s.question === aiQuery && sameFiles(s.files, sentFiles);
+  const aiShown = aiState && aiCurrent(aiState) ? aiState : null;
   useEffect(() => {
-    if (aiState && aiState.question !== aiQuery && (aiState.phase === "reading" || aiState.phase === "streaming")) {
+    if (aiState && !aiShown && (aiState.phase === "reading" || aiState.phase === "streaming")) {
       aiSeq.current++;
       stopAi();
       setAiState(null);
     }
-  }, [aiQuery, aiState]);
+  }, [aiState, aiShown]);
   // The answer to the "=" calculation, shown after the text; for the
   // expression it was for, so typing on hides a stale one.
   const [calc, setCalc] = useState<{ expr: string; answer: string } | null>(null);
@@ -492,14 +596,29 @@ function App() {
   // gaining focus. A blur can arrive late: the page is suspended while hidden
   // and only handles it after the next Alt+S has shown the window again, so
   // check the window really is unfocused before hiding it.
+  //
+  // While files can be dropped here (ChatGPT answers), a press in another app
+  // may be the start of dragging one in from Explorer: the window stays up
+  // until the button is let go, and stays open if files were dropped.
   useEffect(() => {
     const win = getCurrentWindow();
-    const unlisten = win.onFocusChanged(({ payload: focused }) => {
-      if (focused || indexRef.current.kind === "asking") return;
-      win
-        .isFocused()
-        .then((now) => (now ? undefined : hideWindow()))
-        .catch(() => {});
+    const unlisten = win.onFocusChanged(async ({ payload: focused }) => {
+      if (focused || indexRef.current.kind === "asking" || picking.current) return;
+      try {
+        if (await win.isFocused()) return;
+        if (onDropRef.current) {
+          const blurredAt = Date.now();
+          const held = () => invoke<boolean>("primary_button_down").catch(() => false);
+          while (await held()) await new Promise((r) => setTimeout(r, 50));
+          // The drop arrives just after the button comes up.
+          await new Promise((r) => setTimeout(r, 150));
+          if (droppedAt.current > blurredAt) return;
+          if (await win.isFocused()) return;
+        }
+        await hideWindow();
+      } catch {
+        // The window is gone.
+      }
     });
     return () => {
       unlisten.then((fn) => fn());
@@ -527,7 +646,11 @@ function App() {
       else measureScreen();
       // A hidden window comes back with the last query: select it so typing
       // starts a new search, or clear it if the settings say so.
-      if (settingsRef.current.search.clear_on_close) setQuery("");
+      if (settingsRef.current.search.clear_on_close) {
+        setQuery("");
+        setAttached([]);
+        setAttachNote(null);
+      }
       else searchRef.current?.querySelector("textarea")?.select();
       // The type filter goes with that search: typing a new one shows all.
       reshown.current = true;
@@ -797,11 +920,11 @@ function App() {
 
   /** Asks the AI `question`, after searching the web for sources when the
    *  settings say so and there's a provider to search with. */
-  const askQuestion = async (question: string) => {
+  const askQuestion = async (question: string, files: string[]) => {
     if (!aiProvider || !question) return;
     const id = ++aiSeq.current;
     const update = (change: (s: AiState) => AiState) => setAiState((s) => (s && s.id === id ? change(s) : s));
-    setAiState({ id, question, phase: "reading", answer: "", sources: [] });
+    setAiState({ id, question, phase: "reading", answer: "", sources: [], files });
     let sources: AiSource[] = [];
     // Perplexity searches the web itself.
     if (provider && settings.ai.web_sources && aiProvider.id !== "perplexity") {
@@ -816,6 +939,7 @@ function App() {
         aiModel,
         question,
         sources,
+        files,
         (text) => update((s) => ({ ...s, phase: "streaming", answer: s.answer + text })),
         (found) => update((s) => ({ ...s, sources: found }))
       );
@@ -834,7 +958,77 @@ function App() {
       return;
     }
     if (aiShown && aiShown.phase !== "error") return;
-    askQuestion(aiQuery);
+    askQuestion(aiQuery, sentFiles);
+  };
+
+  /** Adds `paths` after the files already attached: those ChatGPT can read,
+   *  up to the most a question takes, with a note on any left out. */
+  const addFiles = (paths: string[]) => {
+    const readable = (p: string) => ATTACHABLE.extensions.includes(p.split(".").pop()?.toLowerCase() ?? "");
+    const unreadable = paths.filter((p) => !readable(p));
+    const fresh = paths.filter((p) => readable(p) && !attached.includes(p));
+    const room = ATTACHABLE.max - attached.length;
+    setAttached([...attached, ...fresh.slice(0, Math.max(0, room))]);
+    setAttachNote(
+      unreadable.length
+        ? `${unreadable.length === 1 ? fileNameOf(unreadable[0]) : `${unreadable.length} files`} left out: attach PDFs, images or text files.`
+        : fresh.length > room
+          ? `Up to ${ATTACHABLE.max} files a question.`
+          : null
+    );
+  };
+
+  // Files dragged onto the window (from the results, or from Explorer) are
+  // attached too, while ChatGPT answers; dropping one switches to asking it.
+  const [dropping, setDropping] = useState(false);
+  const [attachNote, setAttachNote] = useState<string | null>(null);
+  const onDropRef = useRef<((paths: string[]) => void) | null>(null);
+  // When files were last dropped, for the window that lost focus to the drag.
+  const droppedAt = useRef(0);
+  onDropRef.current = canAttach
+    ? (paths) => {
+        addFiles(paths);
+        if (mode !== "ai") switchMode("ai");
+        else focusSearchBox();
+      }
+    : null;
+  useEffect(() => {
+    const unlisten = getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (!onDropRef.current) return setDropping(false);
+      if (payload.type === "enter") setDropping(payload.paths.length > 0);
+      else if (payload.type === "leave") setDropping(false);
+      else if (payload.type === "drop") {
+        setDropping(false);
+        if (!payload.paths.length) return;
+        droppedAt.current = Date.now();
+        onDropRef.current(payload.paths);
+        // Dragged in from another app, which still has the focus.
+        getCurrentWindow().setFocus().catch(() => {});
+      }
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  /** Picks files to send with the question, after any already attached. */
+  const attachFiles = async () => {
+    picking.current = true;
+    let picked: string | string[] | null = null;
+    try {
+      picked = await openDialog({
+        multiple: true,
+        title: "Attach files for ChatGPT",
+        filters: [{ name: "PDFs, images and text files", extensions: ATTACHABLE.extensions }],
+      });
+    } catch {
+      // Closed, or couldn't open: nothing attached.
+    } finally {
+      picking.current = false;
+      focusSearchBox();
+    }
+    if (!picked) return;
+    addFiles(Array.isArray(picked) ? picked : [picked]);
   };
 
   /** Runs a recent web search again, as Enter on it would. */
@@ -869,7 +1063,8 @@ function App() {
     openUrl(urlQuery);
   };
 
-  /** Tab in the web-search or URL row: the next browser; Shift+Tab goes back. */
+  /** ArrowDown (or Ctrl+Tab) in the web-search or URL row: the next browser;
+   *  ArrowUp (or Ctrl+Shift+Tab) goes back. */
   const cycleBrowser = (back: boolean) => {
     const at = browsers.findIndex((b) => b.id === browser.id);
     const step = back ? -1 : 1;
@@ -880,6 +1075,37 @@ function App() {
     setSavedBrowser(id);
     const s = settingsRef.current;
     saveSettings({ ...s, web: { ...s.web, browser: id } }).catch((err) => console.error("Failed to save browser:", err));
+  };
+
+  /** The web-search menu's other half: an engine opens the search in the
+   *  browser, a provider shows its results here. Saved as the Search and API
+   *  keys settings pages save them. */
+  const chooseWebSource = (source: { engine: SearchEngineId | "custom" } | { provider: ProviderId }) => {
+    const s = settingsRef.current;
+    const web = "engine" in source ? { ...s.web, engine: source.engine, provider: "browser" as const } : { ...s.web, provider: source.provider };
+    setSavedProvider(web.provider);
+    saveSettings({ ...s, web }).catch((err) => console.error("Failed to save web search:", err));
+  };
+
+  /** ArrowDown in the web-search row: the next of the menu's left column, the
+   *  browsers and then the providers with a key; ArrowUp goes back. Landing
+   *  on a browser opens searches in it, with the engine; on a provider, its
+   *  results show here. */
+  const cycleWebTarget = (back: boolean) => {
+    const targets = [
+      ...browsers.map((b) => ({ browser: b.id })),
+      ...keyedProviders.map((id) => ({ provider: id })),
+    ];
+    const at = provider
+      ? browsers.length + keyedProviders.indexOf(provider.id)
+      : browsers.findIndex((b) => b.id === browser.id);
+    const next = targets[(Math.max(at, 0) + (back ? -1 : 1) + targets.length) % targets.length];
+    const s = settingsRef.current;
+    const web =
+      "browser" in next ? { ...s.web, browser: next.browser, provider: "browser" as const } : { ...s.web, provider: next.provider };
+    setSavedBrowser(web.browser);
+    setSavedProvider(web.provider);
+    saveSettings({ ...s, web }).catch((err) => console.error("Failed to save web search:", err));
   };
 
   // Results keyboard: runs in the capture phase so InputMessage never sees
@@ -901,6 +1127,17 @@ function App() {
     if (e.key === "Enter" && !e.shiftKey && e.repeat) {
       e.preventDefault();
       e.stopPropagation();
+      return;
+    }
+    // Tab moves along the mode pills, Shift+Tab back. Ctrl+Tab does what Tab
+    // did before them: the browser for a web search or URL, the type pills
+    // for files.
+    if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      const at = SEARCH_MODES.indexOf(mode);
+      const step = e.shiftKey ? -1 : 1;
+      switchMode(SEARCH_MODES[(at + step + SEARCH_MODES.length) % SEARCH_MODES.length]);
       return;
     }
     if (query === "" && e.key !== "Tab") {
@@ -932,8 +1169,13 @@ function App() {
       return;
     }
     if (urlQuery !== null) {
-      // Tab cycles the browser to open it in; Enter opens it.
-      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+      // ArrowDown and ArrowUp (or Ctrl+Tab) cycle the browser to open it in;
+      // Enter opens it.
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        cycleBrowser(e.key === "ArrowUp");
+      } else if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
         e.preventDefault();
         e.stopPropagation();
         if (e.key === "Tab") cycleBrowser(e.shiftKey);
@@ -951,7 +1193,7 @@ function App() {
     }
     if (webQuery !== null) {
       if (e.key === "Tab") {
-        // Cycle the browser to search in; Shift+Tab goes back.
+        // Ctrl+Tab cycles the browser to search in; Ctrl+Shift+Tab goes back.
         e.preventDefault();
         e.stopPropagation();
         cycleBrowser(e.shiftKey);
@@ -974,6 +1216,12 @@ function App() {
         e.stopPropagation();
         const step = e.key === "ArrowDown" ? 1 : -1;
         setWebActive((i) => (i === null ? 0 : (i + step + webResults.length) % webResults.length));
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        // With nothing listed to move through, the arrows step through the
+        // menu's left column: the browsers, then the providers with a key.
+        e.preventDefault();
+        e.stopPropagation();
+        cycleWebTarget(e.key === "ArrowUp");
       } else if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
@@ -1097,15 +1345,47 @@ function App() {
     showRecentFiles ||
     (index.kind !== "ready" && index.kind !== "checking");
 
-  // Picks the browser at the end of the web-search and URL rows.
-  const browserMenu = (
-    <DropdownMenu onOpenChange={setBrowserMenuOpen}>
+  // The menu at the end of the web-search and URL rows: the browser to open
+  // in and, for a web search, what searches it (an engine in the browser, or
+  // a provider with a key, whose results show here).
+  const menuItemClass = "gap-2 py-1 text-[12px] leading-4 text-white focus:text-white";
+  const menuCheck = <CheckIcon size={ROW_ICON_SIZE} className="ml-auto shrink-0" />;
+  const menuLabel = (text: string) => (
+    <div role="presentation" className="px-2 pt-2 pb-1 text-[10px] leading-3 font-medium text-zinc-500 first:pt-1">
+      {text}
+    </div>
+  );
+  const usingProvider = provider !== null;
+  const browserItems = browsers.map((b) => (
+    <DropdownMenuItem key={b.id} className={menuItemClass} onSelect={() => chooseBrowser(b.id)}>
+      <BrowserIcon browser={b} size={ROW_ICON_SIZE} />
+      <span className="truncate">{b.name}</span>
+      {b.id === browser.id && menuCheck}
+    </DropdownMenuItem>
+  ));
+  const webMenu = (withSources: boolean) => (
+    <DropdownMenu
+      onOpenChange={(open) => {
+        setBrowserMenuOpen(open);
+        if (open && withSources) loadKeyedProviders();
+      }}
+    >
       <DropdownMenuTrigger
         className="flex shrink-0 items-center gap-2 rounded-md px-2 py-1 text-[12px] leading-4 text-white outline-hidden transition-colors hover:bg-white/10 focus-visible:bg-white/10 data-[state=open]:bg-white/10"
-        aria-label="Browser to open in"
+        aria-label={withSources ? "Browser and search engine" : "Browser to open in"}
       >
-        <BrowserIcon browser={browser} size={ROW_ICON_SIZE} />
-        <span className="max-w-28 truncate">{browser.name}</span>
+        {/* What searches now: a provider with a key, else the browser it opens in. */}
+        {withSources && provider ? (
+          <>
+            <LogoTile src={provider.logo} />
+            <span className="max-w-28 truncate">{provider.name}</span>
+          </>
+        ) : (
+          <>
+            <BrowserIcon browser={browser} size={ROW_ICON_SIZE} />
+            <span className="max-w-28 truncate">{browser.name}</span>
+          </>
+        )}
         <CaretDownIcon size={ROW_ICON_SIZE} />
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -1114,24 +1394,63 @@ function App() {
         // The window is only as tall as the frame (see the spacer
         // below), so don't let the menu flip up while it catches up.
         avoidCollisions={false}
-        className="dark border-white/10 bg-zinc-950 text-white"
+        className={cn("dark border-white/10 bg-zinc-950 text-white", withSources && "w-88")}
         // Hand focus back to the search box, not the trigger.
         onCloseAutoFocus={(e) => {
           e.preventDefault();
           searchRef.current?.querySelector("textarea")?.focus();
         }}
       >
-        {browsers.map((b) => (
-          <DropdownMenuItem
-            key={b.id}
-            className="gap-2 py-1 text-[12px] leading-4 text-white focus:text-white"
-            onSelect={() => chooseBrowser(b.id)}
-          >
-            <BrowserIcon browser={b} size={ROW_ICON_SIZE} />
-            <span className="truncate">{b.name}</span>
-            {b.id === browser.id && <CheckIcon size={ROW_ICON_SIZE} className="ml-auto shrink-0" />}
-          </DropdownMenuItem>
-        ))}
+        {withSources ? (
+          // Two columns, so the list stays short enough for the screen: where
+          // it opens (and the providers that show results here), and what
+          // searches it in the browser.
+          <div className="grid grid-cols-2 gap-x-1">
+            <div className="flex min-w-0 flex-col">
+              {menuLabel("Open in")}
+              {browserItems}
+              {keyedProviders.length > 0 && (
+                <>
+                  {menuLabel("Results here")}
+                  {PROVIDERS.filter((p) => keyedProviders.includes(p.id)).map((p) => (
+                    <DropdownMenuItem key={p.id} className={menuItemClass} onSelect={() => chooseWebSource({ provider: p.id })}>
+                      <LogoTile src={p.logo} />
+                      <span className="truncate">{p.name}</span>
+                      {provider?.id === p.id && menuCheck}
+                    </DropdownMenuItem>
+                  ))}
+                </>
+              )}
+            </div>
+            <div className="flex min-w-0 flex-col">
+              {menuLabel("Search with")}
+              {SEARCH_ENGINES.filter((en) => !("ask" in en)).map((en) => (
+                <DropdownMenuItem key={en.id} className={menuItemClass} onSelect={() => chooseWebSource({ engine: en.id })}>
+                  <LogoTile src={ENGINE_LOGOS[en.id].src} />
+                  <span className="truncate">{en.name}</span>
+                  {!usingProvider && settings.web.engine === en.id && menuCheck}
+                </DropdownMenuItem>
+              ))}
+              {settings.web.custom_url && (
+                <DropdownMenuItem className={menuItemClass} onSelect={() => chooseWebSource({ engine: "custom" })}>
+                  <GlobalSearchIcon size={ROW_ICON_SIZE} className="shrink-0" />
+                  <span className="truncate">Custom</span>
+                  {!usingProvider && settings.web.engine === "custom" && menuCheck}
+                </DropdownMenuItem>
+              )}
+              {menuLabel("Ask an assistant")}
+              {SEARCH_ENGINES.filter((en) => "ask" in en).map((en) => (
+                <DropdownMenuItem key={en.id} className={menuItemClass} onSelect={() => chooseWebSource({ engine: en.id })}>
+                  <LogoTile src={ENGINE_LOGOS[en.id].src} />
+                  <span className="truncate">{en.name}</span>
+                  {!usingProvider && settings.web.engine === en.id && menuCheck}
+                </DropdownMenuItem>
+              ))}
+            </div>
+          </div>
+        ) : (
+          browserItems
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -1140,6 +1459,14 @@ function App() {
     // The window is sized to this frame (see the resize effect), not the
     // screen; the padding is room for the shadow.
     <div ref={frameRef} className="dark relative w-fit p-6 select-none">
+      {dropping && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-6 z-50 flex items-center justify-center rounded-xl border border-dashed border-white/40 bg-black/85 text-[12px] leading-4 font-medium text-white"
+        >
+          Drop to attach for ChatGPT
+        </div>
+      )}
       <div className="w-110" onKeyDownCapture={handleKeyDownCapture}>
         {/* The row above the bar: the preview on the left, the stat pills on
             the right. Both sit on the row's bottom, so the pills stay just
@@ -1183,11 +1510,21 @@ function App() {
         <SearchBox
           ref={searchRef}
           maxRows={4}
-          value={snapMode ? snap.query : query}
-          onValueChange={snapMode ? snap.setQuery : setQuery}
+          value={snapMode ? snap.query : boxText}
+          onValueChange={snapMode ? snap.setQuery : setBoxText}
           // "2+3=" already ends in "=": just the answer after it.
           ghost={snapMode || calcAnswer === null ? undefined : query.trimEnd().endsWith("=") ? calcAnswer : `= ${calcAnswer}`}
-          placeholder={snapMode ? "find an open window or an app" : "what should i look for you?"}
+          placeholder={
+            snapMode
+              ? "find an open window or an app"
+              : mode === "web"
+                ? "search the web"
+                : mode === "inside"
+                  ? "find words inside your files"
+                  : mode === "ai"
+                    ? `ask ${aiProvider ? aiProvider.short : "AI"} anything`
+                    : "what should i look for you?"
+          }
           className="gap-0! bg-black! p-[5px]! text-white"
           style={{ boxShadow: panelShadow }}
           textareaClassName="placeholder:text-zinc-400!"
@@ -1196,34 +1533,22 @@ function App() {
               <span className="ml-1 flex h-4 items-center rounded-[5px] bg-sky-950 px-1 text-[9px] leading-3 text-sky-200/80 ring-1 ring-sky-500/20">
                 Snap windows
               </span>
-            ) : (
-              contentQuery !== null ? (
-                <span className="ml-1 flex h-4 items-center rounded-[5px] bg-emerald-950 px-1 text-[9px] leading-3 text-emerald-200/80 ring-1 ring-emerald-500/20">
-                  Inside files
-                </span>
-              ) : aiQuery !== null ? (
-                <span className="ml-1 flex h-4 items-center rounded-[5px] bg-violet-950 px-1 text-[9px] leading-3 text-violet-200/80 ring-1 ring-violet-500/20">
-                  Ask {aiProvider ? aiProvider.short : "AI"}
-                </span>
-              ) : (
-                // One pill per shortcut, each in its search's colour: red for
-                // the web, green for inside files.
-                <span className="ml-1 flex items-center gap-2">
-                  <span className="flex h-4 items-center gap-0.5 rounded-[5px] bg-[#2a0b0b] px-1 text-[9px] leading-3 text-red-200/80 ring-1 ring-red-500/20">
-                    <span className="font-semibold text-red-300">{trigger}</span>
-                    to search the web
-                  </span>
-                  <span className="flex h-4 items-center gap-0.5 rounded-[5px] bg-emerald-950 px-1 text-[9px] leading-3 text-emerald-200/80 ring-1 ring-emerald-500/20">
-                    <span className="font-semibold text-emerald-300">{contentTrigger}</span>
-                    inside files
-                  </span>
-                  <span className="flex h-4 items-center gap-0.5 rounded-[5px] bg-violet-950 px-1 text-[9px] leading-3 text-violet-200/80 ring-1 ring-violet-500/20">
-                    <span className="font-semibold text-violet-300">{aiTrigger}</span>
-                    ask AI
-                  </span>
-                </span>
-              )
-            )
+            ) : canAttach && mode === "ai" ? (
+              <button
+                type="button"
+                onClick={attachFiles}
+                disabled={attached.length >= ATTACHABLE.max}
+                title={
+                  attached.length >= ATTACHABLE.max ? `Up to ${ATTACHABLE.max} files` : "Attach a PDF, an image or a text file"
+                }
+                // Concentric with the bar: its radius less the 5px between them.
+                style={{ borderRadius: nestedRadius(shape.containerRadius, BAR_INSET) }}
+                className="flex items-center gap-1 bg-white/8 pr-2.5 pl-2 text-zinc-200 ring-1 ring-white/10 hover:bg-white/14 hover:text-white disabled:opacity-40 disabled:hover:bg-white/8"
+              >
+                <PlusIcon size={12} />
+                Attach file
+              </button>
+            ) : undefined
           }
           rightSlot={
             <Button
@@ -1246,6 +1571,8 @@ function App() {
             <WindowList snap={snap} maxHeight={resultsMaxHeight(screenHeight)} />
           </div>
         )}
+
+        {!snapMode && <ModePills mode={mode} onSelect={switchMode} />}
 
         {!snapMode && showResults && groups.length > 1 && (
           <TypeFilter
@@ -1278,7 +1605,7 @@ function App() {
                   <ArrowSquareOutIcon size={ROW_ICON_SIZE} className="shrink-0" />
                   <span className="truncate">Open {webQuery ?? query.trim()}</span>
                 </button>
-                {browserMenu}
+                {webMenu(false)}
               </div>
             ) : aiQuery !== null ? (
               <>
@@ -1297,7 +1624,7 @@ function App() {
                       <>
                         <AiBadge provider={aiProvider} />
                         <span className="truncate">
-                          {aiQuery ? `Ask ${aiProvider.short} “${aiQuery}”` : `Type a question to ask ${aiProvider.short}`}
+                          {aiQuery ? `Ask ${aiProvider.short}` : `Type a question to ask ${aiProvider.short}`}
                         </span>                      </>
                     ) : (
                       <span className="truncate text-zinc-400">Choose an AI to ask in Settings → API keys</span>
@@ -1320,6 +1647,37 @@ function App() {
                     </>
                   )}
                 </div>
+                {canAttach && attachNote && (
+                  <p role="status" className="px-3 pb-2 text-[11px] leading-4 text-amber-300/90">
+                    {attachNote}
+                  </p>
+                )}
+                {canAttach && attached.length > 0 && (
+                  <ul aria-label="Attached files" className="flex flex-wrap gap-1.5 px-3 pb-2">
+                    {attached.map((path) => (
+                      <li
+                        key={path}
+                        title={path}
+                        className="flex h-5 max-w-48 items-center gap-1 rounded-md bg-white/8 pr-0.5 pl-1 text-[11px] leading-4 text-zinc-200"
+                      >
+                        <AttachedIcon name={fileNameOf(path)} />
+                        <span className="truncate">{fileNameOf(path)}</span>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${fileNameOf(path)}`}
+                          onClick={() => {
+                            setAttached((files) => files.filter((f) => f !== path));
+                            setAttachNote(null);
+                            focusSearchBox();
+                          }}
+                          className="flex size-4 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-white/10 hover:text-white"
+                        >
+                          <XNavIcon size={9} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {aiShown && (
                   <div className={cn(aiShown.phase === "error" && "border-t border-white/[0.06]")}>
                     {aiShown.phase === "error" ? (
@@ -1355,7 +1713,7 @@ function App() {
                         // Less the question row and the actions under the answer.
                         maxHeight={resultsMaxHeight(screenHeight) - WEB_ROW_HEIGHT - 36}
                         footnote={aiProvider && (aiModel || aiProvider.model || aiProvider.name)}
-                        onRegenerate={() => askQuestion(aiShown.question)}
+                        onRegenerate={() => askQuestion(aiShown.question, aiShown.files)}
                         onOpenSource={(src) => openUrl(src.url)}
                       />
                     )}
@@ -1375,26 +1733,27 @@ function App() {
                     }}
                     className="flex min-w-0 flex-1 items-center gap-2 p-3 pr-0 text-left text-[12px] leading-4"
                   >
-                    {webQuery && provider ? (
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="shrink-0">Search</span>
-                        <span className="grid size-4 shrink-0 place-items-center rounded-[4px] bg-white">
-                          <img src={provider.logo} alt="" className="size-3 object-contain" draggable={false} />
-                        </span>
+                    {provider ? (
+                      <span className="flex min-w-0 items-center gap-2">
+                        <LogoTile src={provider.logo} />
                         <span className="truncate">
-                          {provider.name} for {webQuery}
+                          {webQuery ? `Search on ${provider.name}` : `Type something to search on ${provider.name}`}
                         </span>
                       </span>
                     ) : (
                       <>
-                        <GlobalSearchIcon size={ROW_ICON_SIZE} className="shrink-0" />
+                        {settings.web.engine === "custom" || !ENGINE_LOGOS[settings.web.engine] ? (
+                          <GlobalSearchIcon size={ROW_ICON_SIZE} className="shrink-0" />
+                        ) : (
+                          <LogoTile src={ENGINE_LOGOS[settings.web.engine].src} />
+                        )}
                         <span className="truncate">
                           {webSearchLabel(settings.web, webQuery)}
                         </span>
                       </>
                     )}
                   </button>
-                  {browserMenu}
+                  {webMenu(true)}
                 </div>
                 {showRecentWeb && (
                   <RecentSearches
@@ -1467,7 +1826,7 @@ function App() {
         )}
         {/* The menu opens below the bar, outside the frame; the window only
             covers the frame, so make room for it while it's open. */}
-        {browserMenuOpen && (webQuery !== null || urlQuery !== null) && <div style={{ height: browsers.length * BROWSER_ITEM_HEIGHT }} />}
+        {browserMenuOpen && (webQuery !== null || urlQuery !== null) && <div style={{ height: menuHeight }} />}
       </div>
     </div>
   );

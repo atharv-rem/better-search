@@ -17,13 +17,7 @@ import {
   TrashNavIcon,
 } from "@/lib/nav-icons";
 import { cn } from "@/lib/utils";
-import googleLogo from "@/assets/logos/google-search.svg";
-import bingLogo from "@/assets/logos/bing.svg";
-import duckDuckGoLogo from "@/assets/logos/duckduckgo.svg";
-import braveLogo from "@/assets/logos/brave.svg";
-import openAiLogo from "@/assets/logos/openai.svg";
-import anthropicLogo from "@/assets/logos/anthropic.svg";
-import perplexityLogo from "@/assets/logos/perplexity.svg";
+import { ENGINE_LOGOS } from "@/lib/engine-logos";
 import { ActionButton, Card, Group, Keys, Row, Segmented, Switch } from "@/settings/controls";
 
 type Save = (change: (s: Settings) => Settings) => Promise<string | null>;
@@ -326,18 +320,6 @@ function OptionTile({ selected, onClick, children }: { selected: boolean; onClic
     </button>
   );
 }
-
-/** Each engine's logo, bundled. `mono`: drawn in black only, so it's inverted on the dark tile. */
-const ENGINE_LOGOS: Record<(typeof SEARCH_ENGINES)[number]["id"], { src: string; mono?: boolean }> = {
-  google: { src: googleLogo },
-  bing: { src: bingLogo },
-  duckduckgo: { src: duckDuckGoLogo },
-  brave: { src: braveLogo },
-  "google-ai": { src: googleLogo },
-  chatgpt: { src: openAiLogo, mono: true },
-  claude: { src: anthropicLogo },
-  perplexity: { src: perplexityLogo },
-};
 
 function EngineLogo({ id }: { id: (typeof SEARCH_ENGINES)[number]["id"] }) {
   const logo = ENGINE_LOGOS[id];
