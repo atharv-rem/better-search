@@ -30,7 +30,7 @@ export const MODE_LOOK: Record<SearchMode, { icon: NavIcon; color: string; activ
 const pillClass = (on: boolean, active: string) =>
   cn(
     "flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] leading-3.5 ring-1 transition-colors duration-80",
-    on ? active : "bg-black text-zinc-400 ring-white/10 hover:bg-zinc-900 hover:text-zinc-200"
+    on ? active : "bg-black/(--bar-alpha) text-zinc-400 ring-white/10 hover:bg-zinc-900 hover:text-zinc-200"
   );
 
 interface ModePillsProps {

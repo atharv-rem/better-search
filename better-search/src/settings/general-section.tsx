@@ -4,9 +4,9 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as autostartEnabled } from "@tauri-apps/plugin-autostart";
-import { PowerNavIcon, ResetNavIcon, ResizeNavIcon, TrashNavIcon } from "@/lib/nav-icons";
+import { EyeNavIcon, PowerNavIcon, ResetNavIcon, ResizeNavIcon, TrashNavIcon } from "@/lib/nav-icons";
 import { MinusIcon, PlusIcon } from "@/lib/phosphor";
-import { UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP, type Settings } from "@/lib/settings";
+import { BAR_OPACITY_MIN, BAR_OPACITY_STEP, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP, type Settings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import { ActionButton, Group, Row, Switch } from "@/settings/controls";
 import { keepOpenFor } from "@/settings/keep-open";
@@ -21,6 +21,9 @@ export function GeneralSection({ settings, save }: { settings: Settings; save: S
       </Group>
       <Group>
         <UiScaleRow scale={settings.ui_scale} save={save} />
+      </Group>
+      <Group>
+        <BarOpacityRow opacity={settings.bar_opacity} save={save} />
       </Group>
       <Group>
         <UninstallRow />
@@ -84,30 +87,80 @@ function LaunchAtStartupRow() {
 const stepButton =
   "flex size-7 shrink-0 items-center justify-center rounded-lg bg-linear-to-b from-white/[0.1] to-white/[0.04] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_2px_6px_-2px_rgb(0_0_0/0.7)] ring-1 ring-white/[0.08] transition-[background-color,box-shadow] hover:from-white/[0.14] hover:to-white/[0.06] active:shadow-none disabled:pointer-events-none disabled:opacity-40";
 
-/** Every size the steps reach: 70%, 80%, ... 150%. */
-const UI_SCALES = Array.from(
-  { length: Math.round((UI_SCALE_MAX - UI_SCALE_MIN) / UI_SCALE_STEP) + 1 },
-  (_, i) => Math.round((UI_SCALE_MIN + i * UI_SCALE_STEP) * 100)
-);
-
 /** The search window's zoom, in steps; the window refits to it. */
 function UiScaleRow({ scale, save }: { scale: number; save: Save }) {
+  return (
+    <StepMeterRow
+      label="Interface size"
+      description="Makes the search bar, results and preview bigger or smaller."
+      icon={<ResizeNavIcon size={18} />}
+      value={scale}
+      min={UI_SCALE_MIN}
+      max={UI_SCALE_MAX}
+      step={UI_SCALE_STEP}
+      less="Smaller"
+      more="Bigger"
+      onChange={(v) => save((s) => ({ ...s, ui_scale: v }))}
+    />
+  );
+}
+
+/** How much of the desktop shows through the search bar, pills and results. */
+function BarOpacityRow({ opacity, save }: { opacity: number; save: Save }) {
+  return (
+    <StepMeterRow
+      label="Search bar opacity"
+      description="Lets the desktop show through the search bar, its pills and the results."
+      icon={<EyeNavIcon size={18} />}
+      value={opacity}
+      min={BAR_OPACITY_MIN}
+      max={1}
+      step={BAR_OPACITY_STEP}
+      less="More see-through"
+      more="More solid"
+      onChange={(v) => save((s) => ({ ...s, bar_opacity: v }))}
+    />
+  );
+}
+
+/** A percentage set in steps: one bar per step, taller as it grows, the
+ *  steps up to the current one lit like a volume meter, with − and + either
+ *  side and a reset to 100%. */
+function StepMeterRow({
+  label,
+  description,
+  icon,
+  value,
+  min,
+  max,
+  step,
+  less,
+  more,
+  onChange,
+}: {
+  label: string;
+  description: string;
+  icon: React.ReactNode;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  less: string;
+  more: string;
+  onChange: (value: number) => Promise<string | null>;
+}) {
   const [error, setError] = useState<string | null>(null);
-  const percent = Math.round(scale * 100);
+  const percent = Math.round(value * 100);
+  const steps = Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => Math.round((min + i * step) * 100));
   const apply = async (next: number) => {
     // Rounded to the step, so repeated presses don't drift (0.1 + 0.2...).
-    const rounded = Math.round(next / UI_SCALE_STEP) * UI_SCALE_STEP;
-    setError(await save((s) => ({ ...s, ui_scale: Math.min(UI_SCALE_MAX, Math.max(UI_SCALE_MIN, rounded)) })));
+    const rounded = Math.round(next / step) * step;
+    setError(await onChange(Math.min(max, Math.max(min, rounded))));
   };
 
   return (
     <div>
-      <Row
-        label="Interface size"
-        description="Makes the search bar, results and preview bigger or smaller."
-        error={error}
-        icon={<ResizeNavIcon size={18} />}
-      >
+      <Row label={label} description={description} error={error} icon={icon}>
         {percent !== 100 && (
           <ActionButton aria-label="Reset to 100%" onClick={() => apply(1)}>
             <ResetNavIcon size={14} />
@@ -122,19 +175,11 @@ function UiScaleRow({ scale, save }: { scale: number; save: Save }) {
         </span>
       </Row>
       <div className="flex items-center gap-3 px-3.5 pt-1 pb-4">
-        <button
-          type="button"
-          aria-label="Smaller"
-          disabled={percent <= UI_SCALE_MIN * 100}
-          onClick={() => apply(scale - UI_SCALE_STEP)}
-          className={stepButton}
-        >
+        <button type="button" aria-label={less} disabled={percent <= min * 100} onClick={() => apply(value - step)} className={stepButton}>
           <MinusIcon size={14} />
         </button>
-        {/* One bar per size, taller as it grows: the sizes up to the current
-            one are lit, like a volume meter. */}
-        <div role="radiogroup" aria-label="Interface size" className="flex h-7 flex-1 items-end gap-1">
-          {UI_SCALES.map((p, i) => (
+        <div role="radiogroup" aria-label={label} className="flex h-7 flex-1 items-end gap-1">
+          {steps.map((p, i) => (
             <button
               key={p}
               type="button"
@@ -155,18 +200,12 @@ function UiScaleRow({ scale, save }: { scale: number; save: Save }) {
                       : "bg-white/[0.06] group-hover:bg-white/15",
                   p === 100 && p !== percent && "ring-1 ring-white/25 ring-inset"
                 )}
-                style={{ height: `${30 + (70 * i) / (UI_SCALES.length - 1)}%` }}
+                style={{ height: `${30 + (70 * i) / Math.max(1, steps.length - 1)}%` }}
               />
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          aria-label="Bigger"
-          disabled={percent >= UI_SCALE_MAX * 100}
-          onClick={() => apply(scale + UI_SCALE_STEP)}
-          className={stepButton}
-        >
+        <button type="button" aria-label={more} disabled={percent >= max * 100} onClick={() => apply(value + step)} className={stepButton}>
           <PlusIcon size={14} />
         </button>
       </div>

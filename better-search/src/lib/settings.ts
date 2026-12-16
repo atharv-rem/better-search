@@ -62,6 +62,9 @@ export interface Settings {
   /** The search window's zoom, on top of Windows' display scaling: 1 is
    *  100%. The shell keeps it within `UI_SCALE_MIN`..`UI_SCALE_MAX`. */
   ui_scale: number;
+  /** How opaque the search bar, its pills and the results are: 1 is solid,
+   *  down to `BAR_OPACITY_MIN`. */
+  bar_opacity: number;
   /** The first-run screen has been finished or skipped. */
   onboarded: boolean;
   /** The index's folder when it was moved to another drive, empty for the
@@ -85,6 +88,7 @@ export const DEFAULT_SETTINGS: Settings = {
   images: { enabled: false, folders: [] },
   clipboard: { enabled: true },
   ui_scale: 1,
+  bar_opacity: 1,
   // Only a fallback for a failed read; the first-run screen is the shell's call.
   onboarded: true,
   index_folder: "",
@@ -94,6 +98,8 @@ export const DEFAULT_SETTINGS: Settings = {
 export const UI_SCALE_MIN = 0.7;
 export const UI_SCALE_MAX = 1.5;
 export const UI_SCALE_STEP = 0.1;
+export const BAR_OPACITY_MIN = 0.5;
+export const BAR_OPACITY_STEP = 0.1;
 
 export const SEARCH_ENGINES = [
   { id: "google", name: "Google", url: "https://www.google.com/search?q=%s" },

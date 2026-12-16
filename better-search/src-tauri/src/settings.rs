@@ -30,6 +30,9 @@ pub struct Settings {
     /// The search window's zoom, on top of Windows' display scaling: 1.0 is
     /// 100%. Changed in steps of `UI_SCALE_STEP`.
     pub ui_scale: f64,
+    /// How opaque the search bar, its pills and the results are: 1.0 is
+    /// solid black, down to `BAR_OPACITY_MIN`. Changed in steps of 0.1.
+    pub bar_opacity: f64,
     /// The first-run screen (admin rights, then the first index) has been
     /// finished or skipped. A settings file from before it existed counts as
     /// done, so only a fresh install sees it.
@@ -124,6 +127,8 @@ impl Default for ClipboardSettings {
 
 pub const DEFAULT_SHORTCUT: &str = "Alt+S";
 const UI_SCALE_STEP: f64 = 0.1;
+/// Below this, text over a busy desktop gets hard to read.
+const BAR_OPACITY_MIN: f64 = 0.5;
 const ENGINES: [&str; 9] = [
     "google",
     "bing",
@@ -147,6 +152,7 @@ impl Default for Settings {
             images: ImageSettings::default(),
             clipboard: ClipboardSettings::default(),
             ui_scale: 1.0,
+            bar_opacity: 1.0,
             onboarded: false,
             index_folder: String::new(),
         }
@@ -215,6 +221,11 @@ fn validate(mut s: Settings) -> Result<Settings, String> {
     s.search.max_results = s.search.max_results.clamp(10, 500);
     s.ui_scale = if s.ui_scale.is_finite() {
         ((s.ui_scale / UI_SCALE_STEP).round() * UI_SCALE_STEP).clamp(0.7, 1.5)
+    } else {
+        1.0
+    };
+    s.bar_opacity = if s.bar_opacity.is_finite() {
+        ((s.bar_opacity * 10.0).round() / 10.0).clamp(BAR_OPACITY_MIN, 1.0)
     } else {
         1.0
     };
@@ -420,6 +431,16 @@ pub fn list_drives() -> Vec<Drive> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bar_opacity_is_kept_readable() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(validate(old).unwrap().bar_opacity, 1.0);
+        for (asked, kept) in [(0.1, 0.5), (0.73, 0.7), (1.4, 1.0), (f64::NAN, 1.0)] {
+            let s = Settings { bar_opacity: asked, ..Settings::default() };
+            assert_eq!(validate(s).unwrap().bar_opacity, kept, "asked {asked}");
+        }
+    }
 
     #[test]
     fn old_settings_with_search_shortcuts_still_load() {

@@ -150,7 +150,7 @@ export function PreviewPanel({ result, size, thumbSize, className, style }: Prev
     <div className={cn("shrink-0", className)} style={{ width: size, height: size }}>
       <div
         className={cn(
-          "h-full w-full overflow-hidden rounded-xl bg-black text-white transition-opacity duration-150",
+          "h-full w-full overflow-hidden rounded-xl bg-black/(--bar-alpha) text-white transition-opacity duration-150",
           visible ? "opacity-100" : "opacity-0"
         )}
         style={style}

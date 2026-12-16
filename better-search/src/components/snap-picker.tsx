@@ -12,7 +12,7 @@ import { imageCache } from "@/lib/image-cache";
 import { LAYOUTS, pickKey, programName, type InstalledApp, type OpenWindow, type SnapPick, type Zone } from "@/lib/snap";
 import type { Snap } from "@/hooks/use-snap";
 
-const panel = "overflow-hidden rounded-xl bg-black text-white";
+const panel = "overflow-hidden rounded-xl bg-black/(--bar-alpha) text-white";
 
 /** Zones are drawn as squircles. The corner bends in later than a round one,
  *  so it takes about twice the radius to look as rounded. */

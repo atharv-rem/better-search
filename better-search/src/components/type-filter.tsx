@@ -45,7 +45,7 @@ function Pill({ label, count, active, onClick }: { label: string; count: number;
       onClick={onClick}
       className={cn(
         "shrink-0 rounded-lg px-2.5 py-1 text-[11px] leading-3.5 transition-colors duration-80",
-        active ? "bg-white text-black" : "bg-black text-zinc-300 hover:bg-zinc-900"
+        active ? "bg-white text-black" : "bg-black/(--bar-alpha) text-zinc-300 hover:bg-zinc-900"
       )}
       style={{
         fontVariationSettings: fontWeights.semibold,

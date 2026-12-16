@@ -200,7 +200,7 @@ function searchWeb(web: Settings["web"], text: string, browser: string) {
 
 /** The search-time and memory pills just above the bar: same padding, same
  *  height. */
-const statPill = "flex h-5 items-center gap-1 rounded-md bg-black px-2";
+const statPill = "flex h-5 items-center gap-1 rounded-md bg-black/(--bar-alpha) px-2";
 const statPillShadow = "0 0 0 1px rgb(255 255 255 / 0.1)";
 
 /** The square preview above the bar, in CSS pixels. Fixed, so moving between
@@ -591,6 +591,13 @@ function App() {
   useEffect(() => {
     getCurrentWebview().setZoom(uiScale).catch(() => {});
   }, [uiScale]);
+
+  // The search bar opacity setting: the bar, pills and panels are black at
+  // this alpha (bg-black/(--bar-alpha)), the desktop showing through.
+  const barOpacity = settings.bar_opacity;
+  useEffect(() => {
+    document.documentElement.style.setProperty("--bar-alpha", `${Math.round(barOpacity * 100)}%`);
+  }, [barOpacity]);
 
   // Clicking another app closes the search, as nothing covers the screen
   // any more. Not while the UAC prompt (which takes focus) is open. Only
@@ -1268,6 +1275,34 @@ function App() {
     saveSettings({ ...s, web }).catch((err) => console.error("Failed to save web search:", err));
   };
 
+  /** The type pills under the bar (All, then each group); `back` goes the
+   *  other way. */
+  const cycleTypeFilter = (back: boolean) => {
+    if (groups.length < 2) return;
+    const order: (FileGroup | null)[] = [null, ...groups.map((g) => g.id)];
+    const at = order.indexOf(activeFilter);
+    setTypeFilter(order[(at + (back ? -1 : 1) + order.length) % order.length]);
+    reshown.current = false;
+    setActiveIndex(0);
+  };
+
+  // Tab, while it's held: Q pressed with it steps the type pills instead,
+  // so the mode only changes when Tab comes up without a Q.
+  const tabHeld = useRef<{ used: boolean } | null>(null);
+
+  const handleKeyUpCapture = (e: ReactKeyboardEvent) => {
+    if (e.key !== "Tab" || !tabHeld.current) return;
+    const { used } = tabHeld.current;
+    tabHeld.current = null;
+    if (used || snapMode) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // Along the pills as they're laid out, Clipboard last.
+    const order: SearchMode[] = [...SEARCH_MODES, "clipboard"];
+    const step = e.shiftKey ? -1 : 1;
+    switchMode(order[(order.indexOf(mode) + step + order.length) % order.length]);
+  };
+
   // Results keyboard: runs in the capture phase so InputMessage never sees
   // these keys (its Enter would "send" and clear the box).
   const handleKeyDownCapture = (e: ReactKeyboardEvent) => {
@@ -1291,9 +1326,10 @@ function App() {
       e.stopPropagation();
       return;
     }
-    // Tab moves along the mode pills, Shift+Tab back. Ctrl+Tab does what Tab
-    // did before them: the browser for a web search or URL, the type pills
-    // for files.
+    // Tab moves along the mode pills, Shift+Tab back, when it comes up
+    // (handleKeyUpCapture). Tab+Q, Q pressed while Tab is held, steps the
+    // type pills, Shift+Q back. Ctrl+Tab is the browser for a web search or
+    // URL, and the type pills too.
     // Ctrl+Shift+V opens the clipboard history, and closes it again.
     if (e.key.toLowerCase() === "v" && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
@@ -1304,10 +1340,16 @@ function App() {
     if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
       e.stopPropagation();
-      // Along the pills as they're laid out, Clipboard last.
-      const order: SearchMode[] = [...SEARCH_MODES, "clipboard"];
-      const step = e.shiftKey ? -1 : 1;
-      switchMode(order[(order.indexOf(mode) + step + order.length) % order.length]);
+      // A held Tab repeats; only a new press starts over (one whose keyup was
+      // missed, say as the window hid, included).
+      if (!e.repeat || !tabHeld.current) tabHeld.current = { used: false };
+      return;
+    }
+    if (tabHeld.current && e.key.toLowerCase() === "q" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      tabHeld.current.used = true;
+      if (mode === "files" && showResults) cycleTypeFilter(e.shiftKey);
       return;
     }
     // Backspace in an empty box goes back to searching files.
@@ -1483,16 +1525,10 @@ function App() {
       e.stopPropagation();
       runRowAction(current, ROW_ACTIONS[rowAction]);
     } else if (e.key === "Tab") {
-      // Cycle the type pills (All, then each group); Shift+Tab goes back.
+      // Ctrl+Tab: the type pills, like Tab+Q; Ctrl+Shift+Tab goes back.
       e.preventDefault();
       e.stopPropagation();
-      if (groups.length < 2) return;
-      const order: (FileGroup | null)[] = [null, ...groups.map((g) => g.id)];
-      const step = e.shiftKey ? -1 : 1;
-      const at = order.indexOf(activeFilter);
-      setTypeFilter(order[(at + step + order.length) % order.length]);
-      reshown.current = false;
-      setActiveIndex(0);
+      cycleTypeFilter(e.shiftKey);
     } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       e.stopPropagation();
@@ -1700,7 +1736,7 @@ function App() {
           Drop to attach for ChatGPT
         </div>
       )}
-      <div className="w-110" onKeyDownCapture={handleKeyDownCapture}>
+      <div className="w-110" onKeyDownCapture={handleKeyDownCapture} onKeyUpCapture={handleKeyUpCapture}>
         {/* The row above the bar: the preview on the left, the stat pills on
             the right. Both sit on the row's bottom, so the pills stay just
             above the bar whether the preview is there or not. */}
@@ -1760,7 +1796,7 @@ function App() {
                       ? "search what you copied"
                       : "what should i look for you?"
           }
-          className="gap-0! bg-black! p-[5px]! text-white"
+          className="gap-0! bg-black/(--bar-alpha)! p-[5px]! text-white"
           style={{ boxShadow: panelShadow }}
           textareaClassName="placeholder:text-zinc-400!"
           leftSlot={
@@ -1802,7 +1838,7 @@ function App() {
         />
 
         {snapMode && (
-          <div className="mt-2 origin-top overflow-hidden rounded-xl bg-black text-white" style={{ boxShadow: panelShadow }}>
+          <div className="mt-2 origin-top overflow-hidden rounded-xl bg-black/(--bar-alpha) text-white" style={{ boxShadow: panelShadow }}>
             <WindowList snap={snap} maxHeight={resultsMaxHeight(screenHeight)} />
           </div>
         )}
@@ -1828,7 +1864,7 @@ function App() {
             // Rises in when it first appears (results, the web search row or
             // the indexing panel); transform only, so the window resizes once.
             // mt-[7px]: 8px from the pills' ring, as from the bar (mode-pills.tsx).
-            className="mt-[7px] origin-top overflow-hidden rounded-xl bg-black text-white motion-safe:animate-rise-in"
+            className="mt-[7px] origin-top overflow-hidden rounded-xl bg-black/(--bar-alpha) text-white motion-safe:animate-rise-in"
             style={{ boxShadow: panelShadow }}
           >
             {clipMode ? (

@@ -166,6 +166,8 @@
 }
 
 :root {
+  /* The search bar opacity setting, set by App (bg-black/(--bar-alpha)). */
+  --bar-alpha: 100%;
   --surface-1: #FAFAFA;
   --surface-2: #FCFCFC;
   --surface-3: #FFFFFF;

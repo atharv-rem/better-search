@@ -40,7 +40,8 @@ export function ShortcutsSection({ settings }: { settings: Settings; save: Save 
     { keys: [["Enter"]], action: reveals ? "Show the result in Explorer" : "Open the result" },
     { keys: [["Ctrl", "Enter"]], action: reveals ? "Open the result" : "Show the result in Explorer" },
     { keys: [["Tab"], ["Shift", "Tab"]], action: "Switch between Files, Web, Inside files, Ask AI and Clipboard" },
-    { keys: [["Ctrl", "Tab"]], action: "Switch the file type, or the browser in a web search" },
+    { keys: [["Tab", "Q"], ["Tab", "Shift", "Q"]], action: "Switch the file type: hold Tab and press Q" },
+    { keys: [["Ctrl", "Tab"]], action: "Switch the browser in a web search" },
     { keys: [["Backspace"]], action: "Back to Files, from an empty search" },
     { keys: [["Esc"]], action: "Close the search" },
   ];
