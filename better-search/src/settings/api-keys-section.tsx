@@ -48,7 +48,7 @@ export function ApiKeysSection({ settings, save }: { settings: Settings; save: S
       >
         <Row
           label="Web results"
-          description="Where a search that starts with / shows its results."
+          description="Where a search in Web shows its results."
           error={providerError}
         >
           <Select
@@ -99,7 +99,7 @@ function AiBadge({ provider }: { provider: Pick<AiProvider, "logo"> & { mono?: b
   );
 }
 
-/** Which AI answers questions typed after "?", with which model, and the
+/** Which AI answers questions asked in Ask AI, with which model, and the
  *  keys for the providers that need one. */
 function AiSection({ settings, save, webProvider }: { settings: Settings; save: Save; webProvider: string | null }) {
   const { keys, save: saveKey, remove, saved: keySaved } = useAiKeys();

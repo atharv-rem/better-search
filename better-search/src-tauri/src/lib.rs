@@ -15,6 +15,7 @@ use tauri_plugin_shell::{
 mod ai;
 mod attachments;
 mod calc;
+mod clipboard;
 mod chatgpt;
 mod docx;
 mod file_actions;
@@ -501,7 +502,7 @@ fn open_search(app: &AppHandle, mode: Mode) {
     });
 }
 
-fn hide_search(window: &WebviewWindow) {
+pub(crate) fn hide_search(window: &WebviewWindow) {
     let _ = window.hide();
     let app = window.app_handle();
     // Before it's suspended: the page frees the previews it won't show again.
@@ -937,9 +938,12 @@ fn memory_usage() -> u64 {
     app_processes().into_iter().map(private_working_set).sum()
 }
 
-/// This process and every descendant (the WebView2 processes and the
-/// sidecars), from one snapshot of the system's process list: just ids and
-/// parents, where a full process listing reads every process's details.
+/// This process and its own descendants (the WebView2 processes and the
+/// sidecars), from one snapshot of the system's process list: just ids,
+/// parents and names, where a full process listing reads every process's
+/// details. What the app starts for the user is its descendant too (a browser
+/// opened for a web search, an app or file opened from the results) but not
+/// part of it: it's neither counted nor trimmed.
 #[cfg(windows)]
 fn app_processes() -> Vec<u32> {
     use windows::Win32::Foundation::CloseHandle;
@@ -948,7 +952,7 @@ fn app_processes() -> Vec<u32> {
     };
 
     let mut family = vec![std::process::id()];
-    let mut links = Vec::new(); // (process, parent)
+    let mut links = Vec::new(); // (process, parent, is one of the app's own)
     unsafe {
         let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
             return family;
@@ -956,7 +960,9 @@ fn app_processes() -> Vec<u32> {
         let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
         while more {
-            links.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            links.push((entry.th32ProcessID, entry.th32ParentProcessID, is_app_exe(&name)));
             more = Process32NextW(snapshot, &mut entry).is_ok();
         }
         let _ = CloseHandle(snapshot);
@@ -965,13 +971,21 @@ fn app_processes() -> Vec<u32> {
     while i < family.len() {
         let pid = family[i];
         i += 1;
-        for &(child, parent) in &links {
-            if parent == pid && !family.contains(&child) {
+        for &(child, parent, own) in &links {
+            if own && parent == pid && !family.contains(&child) {
                 family.push(child);
             }
         }
     }
     family
+}
+
+/// The app's own programs by file name: its sidecars (better-search-helper,
+/// -watcher, -indexer) and the WebView2 processes that draw its windows.
+#[cfg(windows)]
+fn is_app_exe(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with("better-search") || name == "msedgewebview2.exe"
 }
 
 /// Moves the app's pages out of RAM while all its windows are hidden: the
@@ -1721,6 +1735,9 @@ pub fn run() {
             ai::ai_models,
             ai::ask_ai,
             ai::stop_ai,
+            attachments::clipboard_files,
+            attachments::save_pasted_image,
+            clipboard::clipboard_paste,
             chatgpt::chatgpt_status,
             chatgpt::chatgpt_sign_in,
             chatgpt::chatgpt_cancel_sign_in,
@@ -1755,6 +1772,7 @@ pub fn run() {
             start_watcher(app.handle());
             start_backend(app.handle());
             images::schedule(app.handle());
+            clipboard::start(app.handle());
             if updates_configured(app.config()) {
                 start_update_checks(app.handle());
             }
@@ -1820,5 +1838,18 @@ mod tests {
         block_on(file_thumbnail(path.clone(), 256));
         // Still a placeholder: nothing above downloaded it.
         assert!(is_cloud_only(&path), "{path} was downloaded");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod process_tests {
+    #[test]
+    fn only_the_apps_own_programs_count() {
+        for own in ["better-search.exe", "better-search-helper.exe", "Better-Search-Watcher.exe", "msedgewebview2.exe"] {
+            assert!(super::is_app_exe(own), "{own}");
+        }
+        for other in ["zen.exe", "msedge.exe", "notepad.exe", "firefox.exe"] {
+            assert!(!super::is_app_exe(other), "{other}");
+        }
     }
 }

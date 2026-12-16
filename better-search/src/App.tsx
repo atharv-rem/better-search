@@ -28,6 +28,8 @@ import { WebResults } from "@/components/web-results";
 import { StreamedReply } from "@/components/streamed-reply";
 import { TypeFilter } from "@/components/type-filter";
 import { ModePills, SEARCH_MODES, type SearchMode } from "@/components/mode-pills";
+import { FALLBACK_BELOW, FALLBACKS, FallbackRows, type Fallback } from "@/components/fallback-rows";
+import { ClipboardList, type ClipAction } from "@/components/clipboard-list";
 import { SnapHeader, WindowList } from "@/components/snap-picker";
 import { useSnap } from "@/hooks/use-snap";
 import { countGroups, groupOf, type FileGroup } from "@/lib/file-groups";
@@ -36,7 +38,7 @@ import { cn } from "@/lib/utils";
 import { iconOfName } from "@/lib/file-icons";
 import { usePendingUpdate } from "@/lib/update";
 import { panelShadow, shortcutPill } from "@/lib/surface-classes";
-import { backend, BackendError, type IndexProgress, type SearchResult } from "@/lib/backend";
+import { backend, BackendError, type ClipItem, type IndexProgress, type SearchResult } from "@/lib/backend";
 import {
   DEFAULT_SETTINGS,
   saveSettings,
@@ -90,7 +92,7 @@ const fileNameOf = (path: string) => path.split(/[\\/]/).pop() || path;
 const sameFiles = (a: string[], b: string[]) => a.length === b.length && a.every((f, i) => f === b[i]);
 
 /** Recent searches listed: file searches under the empty search box, web
- *  searches ("/ cats") under the web-search row while only "/" is typed. */
+ *  searches under the web-search row while nothing is typed in Web. */
 const RECENT_SHOWN = 5;
 
 /** The Start menu apps that match `query` above the files, the files'
@@ -114,24 +116,6 @@ function withApps(files: SearchResult[], apps: InstalledApp[], query: string, li
     })
   );
   return [...listed, ...files.filter((f) => !isListedApp(f))].slice(0, limit);
-}
-
-/** "/ cats" searches the web for "cats"; null for an ordinary file search.
- *  `trigger` is the user's web search shortcut ("/" by default). */
-function webQueryOf(query: string, trigger: string) {
-  return query.startsWith(trigger) ? query.slice(trigger.length).trim() : null;
-}
-
-/** "\ tax notes" searches inside files for "tax notes"; null for anything
- *  else. `trigger` is the user's shortcut for it ("\" by default). */
-function contentQueryOf(query: string, trigger: string) {
-  return query.startsWith(trigger) ? query.slice(trigger.length).trim() : null;
-}
-
-/** "? why is the sky blue" asks the AI; null for anything else. `trigger` is
- *  the user's shortcut for it ("?" by default). */
-function aiQueryOf(query: string, trigger: string) {
-  return query.startsWith(trigger) ? query.slice(trigger.length).trim() : null;
 }
 
 /** An AI provider's logo, on the same white tile as the web results ones. */
@@ -193,8 +177,8 @@ function urlOf(query: string) {
   return `https://${q}`;
 }
 
-/** Recent web searches are kept as "/cats" whatever the shortcut is, so
- *  changing it doesn't orphan them. */
+/** Recent web searches are kept as "/cats", which marks them apart from the
+ *  file searches in the one list. */
 const RECENT_WEB_PREFIX = "/";
 
 /** Every icon in the web-search row and its browser menu, in pixels. */
@@ -226,9 +210,10 @@ const PREVIEW_SIZE = 112;
 const ABOVE_BAR = PREVIEW_SIZE + 8;
 /** The bar with one line typed. */
 const BAR_HEIGHT = 72;
-/** From the bar's bottom to the results list's top: the mode pills and the
- *  type filter rows (each mt-1.5, p-0.5 and 22px pills) and the panel's mt-2. */
-const BAR_TO_RESULTS = 32 + 32 + 8;
+/** From the bar's bottom to the results list's top: the mode pills row
+ *  (mt-[7px]), the type filter row (mt-1.5), each p-0.5 around 22px pills,
+ *  and the panel's mt-[7px]: an even 8px between their visible edges. */
+const BAR_TO_RESULTS = 33 + 32 + 7;
 /** A result row (search-results.tsx h-9) and the list's p-1.5 top and bottom. */
 const RESULT_ROW = 36;
 const RESULTS_PADDING = 12;
@@ -297,12 +282,18 @@ function hideWindow() {
   return invoke("hide_window").catch(() => getCurrentWindow().hide());
 }
 
-/** App memory (shell, webview and backend), refreshed while the window is open.
- *  Null on every show until the first fresh reading: the number from before
- *  the window was hidden is stale (the webview was trimmed and resumed since). */
-function useMemoryUsage(shownAt: number) {
+/** App memory (shell, webview and backend), refreshed while the window is
+ *  shown. Null on every show until the first fresh reading: the number from
+ *  before the window was hidden is stale (the webview was trimmed and resumed
+ *  since). Stops while hidden: each reading wakes the suspended webview and
+ *  the backend, which brings back the memory that hiding trimmed. */
+function useMemoryUsage(shownAt: number, hidden: boolean) {
   const [mb, setMb] = useState<number | null>(null);
   useEffect(() => {
+    // Cleared on show, not on hide: the placeholder pulses, and a hidden page
+    // that isn't suspended (`tauri dev` never suspends it) would draw that
+    // animation the whole time it's hidden.
+    if (hidden) return;
     setMb(null);
     const poll = () =>
       invoke<number>("memory_usage")
@@ -319,7 +310,7 @@ function useMemoryUsage(shownAt: number) {
       clearTimeout(first);
       clearInterval(timer);
     };
-  }, [shownAt]);
+  }, [shownAt, hidden]);
   return mb;
 }
 
@@ -329,7 +320,8 @@ const BAR_INSET = 5;
 function App() {
   const shape = useShape();
   const [shownAt, setShownAt] = useState(0); // bumps on every Alt+S
-  const memoryMb = useMemoryUsage(shownAt);
+  const [hidden, setHidden] = useState(false);
+  const memoryMb = useMemoryUsage(shownAt, hidden);
   // Null until the page has its first; refreshed on every show.
   const [shown, setShown] = useState<ShownState | null>(null);
   const pendingUpdate = usePendingUpdate(shown?.pending_update ?? null);
@@ -339,7 +331,14 @@ function App() {
   const snap = useSnap(snapMode, shownAt);
   const [searchMs, setSearchMs] = useState<number | null>(null);
   const [query, setQuery] = useState("");
+  // What the bar searches, chosen with the pills under it (or Tab).
+  const [mode, setMode] = useState<SearchMode>("files");
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const [results, setResults] = useState<SearchResult[]>([]);
+  // The query `results` came from; until the newest one's are in, the
+  // fallback rows wait rather than judge it by the last query's.
+  const [resultsFor, setResultsFor] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<FileGroup | null>(null);
   // Set when the window comes back; the next new query drops the type filter.
   const reshown = useRef(false);
@@ -355,15 +354,14 @@ function App() {
   const [recent, setRecent] = useState<string[]>([]);
   useEffect(() => setRecent(shown?.recent ?? []), [shown]);
 
-  /** Keeps `text` as a recent search: called once something came of it. */
-  const remember = useCallback((text: string) => {
+  /** Keeps `text` as a recent search, a web one if `web`: called once
+   *  something came of it. */
+  const remember = useCallback((text: string, web = false) => {
     let t = text.trim();
-    const web = webQueryOf(t, settingsRef.current.web.trigger);
-    // "/cats" and "/ cats" are the same web search.
-    if (web !== null) t = RECENT_WEB_PREFIX + web;
+    if (!t || !settingsRef.current.search.remember_recent) return;
+    if (web) t = RECENT_WEB_PREFIX + t;
     // Would read back as a web search.
     else if (t.startsWith(RECENT_WEB_PREFIX)) return;
-    if (!t || t === RECENT_WEB_PREFIX || !settingsRef.current.search.remember_recent) return;
     setRecent((r) => [t, ...r.filter((q) => q !== t)]);
     invoke("add_recent_search", { query: t }).catch(() => {});
   }, []);
@@ -386,59 +384,42 @@ function App() {
   indexRef.current = index;
 
   const ready = index.kind === "ready";
-  const trigger = settings.web.trigger;
-  const webQuery = webQueryOf(query, trigger);
-  const contentTrigger = settings.search.content_trigger;
+  const webQuery = mode === "web" ? query.trim() : null;
   // Off hides image results; their text stays until deleted in settings.
   const imagesOn = settings.images.enabled;
-  // Settings keep the shortcuts from starting with each other.
-  const contentQuery = webQuery === null ? contentQueryOf(query, contentTrigger) : null;
-  const aiTrigger = settings.ai.trigger;
-  const aiQuery = webQuery === null && contentQuery === null ? aiQueryOf(query, aiTrigger) : null;
-  // The other shortcuts win if the user has set one to "=".
-  const calcQuery = webQuery === null && contentQuery === null && aiQuery === null ? calcQueryOf(query) : null;
-  // A typed URL opens the site instead of searching files or the web for it,
-  // also after the web search shortcut ("/github.com").
-  const urlQuery =
-    webQuery !== null ? urlOf(webQuery) : calcQuery === null && contentQuery === null && aiQuery === null ? urlOf(query) : null;
+  const contentQuery = mode === "inside" ? query.trim() : null;
+  const aiQuery = mode === "ai" ? query.trim() : null;
+  const calcQuery = mode === "files" ? calcQueryOf(query) : null;
+  // A typed URL opens the site instead of searching files or the web for it.
+  const urlQuery = webQuery !== null ? urlOf(webQuery) : mode === "files" && calcQuery === null ? urlOf(query) : null;
   const [contentState, setContentState] = useState<ContentState | null>(null);
+  // The clipboard history (the Clipboard pill): what was copied, searched as
+  // you type, newest first with pinned clips above.
+  const clipMode = mode === "clipboard";
+  const clipboardOn = settings.clipboard.enabled;
+  const [clips, setClips] = useState<ClipItem[]>([]);
+  // The query `clips` came from; null until the first list is in.
+  const [clipsFor, setClipsFor] = useState<string | null>(null);
+  const [clipActive, setClipActive] = useState<number | null>(null);
+  const [clipEditing, setClipEditing] = useState<number | null>(null);
+  const [clipError, setClipError] = useState<{ id: number; message: string } | null>(null);
+  const clipSeq = useRef(0);
   const contentShown = contentQuery && contentState?.query === contentQuery ? contentState.kind : null;
-  // The mode pills under the bar. The query still starts with the mode's
-  // shortcut ("/cats" is a web search), so typing one still switches; the box
-  // shows only what comes after it, and Tab or a pill swaps the shortcut.
-  const mode: SearchMode =
-    webQuery !== null ? "web" : contentQuery !== null ? "inside" : aiQuery !== null ? "ai" : "files";
-  const prefixOf = (m: SearchMode) => (m === "web" ? trigger : m === "inside" ? contentTrigger : m === "ai" ? aiTrigger : "");
-  const boxText = query.slice(prefixOf(mode).length);
-  /** What's typed in the box, kept after the current mode's shortcut. A
-   *  shortcut typed at the start of a file search switches to its mode; the
-   *  space after it ("/ cats") goes, as the box no longer shows the shortcut. */
-  const setBoxText = (text: string) => {
-    if (mode === "files") {
-      // Same order as the shortcuts are read in above.
-      const typed = SEARCH_MODES.find((m) => m !== "files" && prefixOf(m) && text.startsWith(prefixOf(m)));
-      if (typed) {
-        setQuery(prefixOf(typed) + text.slice(prefixOf(typed).length).trimStart());
-        return;
-      }
-    }
-    setQuery(prefixOf(mode) + text);
-  };
   const switchMode = (m: SearchMode) => {
-    setQuery(prefixOf(m) + boxText);
+    setMode(m);
     searchRef.current?.querySelector("textarea")?.focus();
   };
   const rememberRecent = settings.search.remember_recent;
   const recentFiles = useMemo(() => recent.filter((q) => !q.startsWith(RECENT_WEB_PREFIX)).slice(0, RECENT_SHOWN), [recent]);
   const recentWeb = useMemo(() => recent.filter((q) => q.startsWith(RECENT_WEB_PREFIX)).slice(0, RECENT_SHOWN), [recent]);
-  // Listed while only the trigger is typed; ArrowDown moves into the list.
+  // Listed while nothing is typed in Web; ArrowDown moves into the list.
   const showRecentWeb = rememberRecent && webQuery === "" && recentWeb.length > 0;
   const [recentWebActive, setRecentWebActive] = useState<number | null>(null);
   useEffect(() => {
     if (!showRecentWeb) setRecentWebActive(null);
   }, [showRecentWeb]);
   // File searches are listed the same way, in a panel under the empty box.
-  const showRecentFiles = ready && rememberRecent && query === "" && recentFiles.length > 0;
+  const showRecentFiles = ready && rememberRecent && mode === "files" && query === "" && recentFiles.length > 0;
   const [recentFilesActive, setRecentFilesActive] = useState<number | null>(null);
   useEffect(() => {
     if (!showRecentFiles) setRecentFilesActive(null);
@@ -517,6 +498,20 @@ function App() {
     () => (activeFilter ? results.filter((r) => groupOf(r) === activeFilter) : results),
     [results, activeFilter]
   );
+  // A file search that finds little offers to ask the AI or search the web
+  // instead, in rows under the results: the arrows go on into them.
+  const fallbackText = query.trim();
+  const showFallbacks =
+    ready &&
+    mode === "files" &&
+    calcQuery === null &&
+    urlQuery === null &&
+    fallbackText !== "" &&
+    resultsFor === query &&
+    results.length < FALLBACK_BELOW;
+  const rowCount = visible.length + (showFallbacks ? FALLBACKS.length : 0);
+  const fallbackActive =
+    showFallbacks && activeIndex !== null && activeIndex >= visible.length ? activeIndex - visible.length : null;
   // The active row's rename and delete buttons: which one ArrowRight has
   // moved onto (an index into ROW_ACTIONS), the result being renamed in its
   // row (always the active one: being on Rename is editing the name), and
@@ -648,15 +643,20 @@ function App() {
       // starts a new search, or clear it if the settings say so.
       if (settingsRef.current.search.clear_on_close) {
         setQuery("");
+        setMode("files");
         setAttached([]);
         setAttachNote(null);
       }
       else searchRef.current?.querySelector("textarea")?.select();
       // The type filter goes with that search: typing a new one shows all.
       reshown.current = true;
+      setHidden(false);
       setShownAt(Date.now());
     });
-    const unlistenHidden = listen("search-hidden", trimPreviews);
+    const unlistenHidden = listen("search-hidden", () => {
+      trimPreviews();
+      setHidden(true);
+    });
     const unlistenFocus = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
       if (focused) focusSearch();
     });
@@ -716,12 +716,10 @@ function App() {
 
   useEffect(() => {
     const seq = ++searchSeq.current;
-    const web = webQueryOf(query, trigger) !== null;
-    const inside = web ? null : contentQueryOf(query, contentTrigger);
-    const ai = !web && inside === null && aiQueryOf(query, aiTrigger) !== null;
-    const other = inside === null && (web || ai || calcQueryOf(query) !== null || urlOf(query) !== null);
+    const inside = mode === "inside" ? query.trim() : null;
+    const other = mode === "web" || mode === "ai" || mode === "clipboard" || calcQueryOf(query) !== null || urlOf(query) !== null;
     // Inside files doesn't need the app's own index: Windows Search answers it.
-    if ((!ready && inside === null) || !query.trim() || other || inside === "") {
+    if ((!ready && inside === null) || !query.trim() || (inside === null && other)) {
       setSearchMs(null);
       setResults([]);
       setActiveIndex(null);
@@ -739,7 +737,9 @@ function App() {
           if (seq !== searchSeq.current) return;
           setSearchMs(Math.max(1, Math.round(performance.now() - started)));
           setResults(r);
-          setActiveIndex(r.length ? 0 : null);
+          setResultsFor(query);
+          // A file search with nothing found highlights its first fallback row.
+          setActiveIndex(r.length || inside === null ? 0 : null);
           if (inside !== null) setContentState({ query: inside, kind: "done" });
         })
         .catch((err) => {
@@ -753,7 +753,7 @@ function App() {
         });
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [query, ready, shownAt, maxResults, trigger, contentTrigger, aiTrigger, imagesOn]);
+  }, [query, mode, ready, shownAt, maxResults, imagesOn]);
 
   // Calculate as you type, without the search's pause: the backend gives up
   // on anything that takes over 100 ms. Only the newest answer is shown.
@@ -767,6 +767,97 @@ function App() {
       })
       .catch(() => {});
   }, [calcQuery]);
+
+  /** Lists the clipboard history for the box's text; `keep` stays the
+   *  highlighted clip if it's still listed (after pinning moves it). */
+  const loadClips = useCallback((text: string, keep?: number) => {
+    const seq = ++clipSeq.current;
+    const started = performance.now();
+    return backend
+      .clips(text.trim(), 200)
+      .then((found) => {
+        if (seq !== clipSeq.current) return;
+        setSearchMs(Math.max(1, Math.round(performance.now() - started)));
+        setClips(found);
+        setClipsFor(text);
+        const at = keep === undefined ? -1 : found.findIndex((c) => c.id === keep);
+        setClipActive(at >= 0 ? at : found.length ? 0 : null);
+      })
+      .catch((err) => {
+        if (seq !== clipSeq.current) return;
+        console.error("Couldn't list the clipboard history:", err);
+        setClips([]);
+        setClipsFor(text);
+        setClipActive(null);
+      });
+  }, []);
+
+  // Searched as you type, and again on every show: things were copied since.
+  useEffect(() => {
+    setClipEditing(null);
+    setClipError(null);
+    if (!clipMode || !clipboardOn || !shownAt) {
+      clipSeq.current++;
+      setClips([]);
+      setClipsFor(null);
+      setClipActive(null);
+      return;
+    }
+    const timer = setTimeout(() => loadClips(query), query.trim() ? SEARCH_DEBOUNCE_MS : 0);
+    return () => clearTimeout(timer);
+  }, [clipMode, clipboardOn, query, shownAt, loadClips]);
+
+  /** Enter (or a click) on a clip: back on the clipboard and pasted into the
+   *  app that was in front; Ctrl+Enter only copies it. Rust hides the window. */
+  const pickClip = (clip: ClipItem, copyOnly: boolean) => {
+    invoke("clipboard_paste", { id: clip.id, paste: !copyOnly }).catch((err) => setClipError({ id: clip.id, message: String(err) }));
+  };
+
+  const runClipAction = (clip: ClipItem, action: ClipAction) => {
+    setClipError(null);
+    const failed = (err: unknown) => setClipError({ id: clip.id, message: err instanceof Error ? err.message : String(err) });
+    if (action === "keywords") {
+      setClipEditing(clip.id);
+    } else if (action === "pin") {
+      backend
+        .pinClip(clip.id, !clip.pinned)
+        .then(() => loadClips(queryRef.current, clip.id))
+        .catch(failed);
+    } else {
+      backend
+        .deleteClip(clip.id)
+        .then(() => {
+          const left = clips.length - 1;
+          setClips((cs) => cs.filter((c) => c.id !== clip.id));
+          // The row below moves up into its place; the last one's is above.
+          setClipActive((i) => (i === null || left === 0 ? null : Math.min(i, left - 1)));
+        })
+        .catch(failed);
+    }
+  };
+
+  const submitClipKeywords = (clip: ClipItem, keywords: string) => {
+    setClipEditing(null);
+    focusSearchBox();
+    if (keywords === clip.keywords) return;
+    backend
+      .setClipKeywords(clip.id, keywords)
+      .then(() => setClips((cs) => cs.map((c) => (c.id === clip.id ? { ...c, keywords: keywords.split(/\s+/).filter(Boolean).join(" ") } : c))))
+      .catch((err) => setClipError({ id: clip.id, message: String(err) }));
+  };
+
+  const cancelClipKeywords = () => {
+    setClipEditing(null);
+    focusSearchBox();
+  };
+
+  const turnOnClipboard = () => {
+    const s = settingsRef.current;
+    saveSettings({ ...s, clipboard: { ...s.clipboard, enabled: true } }).catch((err) =>
+      console.error("Failed to turn on the clipboard history:", err)
+    );
+    focusSearchBox();
+  };
 
   /** Enter on a calculation: copies the answer and gets out of the way. */
   const copyAnswer = () => {
@@ -785,7 +876,8 @@ function App() {
   const openResult = useCallback(async (r: SearchResult, reveal: boolean) => {
     if (opening.current) return;
     opening.current = true;
-    remember(queryRef.current);
+    // Only file searches come back from the recent list.
+    if (modeRef.current === "files") remember(queryRef.current);
     try {
       if (r.type === "app") {
         // Not a file: nothing to reveal, and nothing in the index to rank.
@@ -1011,6 +1103,41 @@ function App() {
     };
   }, []);
 
+  // Ctrl+V while asking ChatGPT attaches what's on the clipboard: files
+  // copied in Explorer by their paths, an image that isn't a file (a
+  // screenshot) saved first. Text pastes into the box as usual.
+  const onPasteRef = useRef<((e: ClipboardEvent) => void) | null>(null);
+  onPasteRef.current =
+    canAttach && mode === "ai" && !snapMode
+      ? (e) => {
+          const data = e.clipboardData;
+          if (!data) return;
+          const files = Array.from(data.files);
+          if (!files.length && !data.types.includes("Files") && data.getData("text/plain")) return;
+          e.preventDefault();
+          invoke<string[]>("clipboard_files")
+            .then(async (paths) => {
+              if (paths.length) return addFiles(paths);
+              const images = files.filter((f) => f.type.startsWith("image/"));
+              if (!images.length) return;
+              const saved = await Promise.all(
+                images.map(async (f) =>
+                  invoke<string>("save_pasted_image", new Uint8Array(await f.arrayBuffer()), {
+                    headers: { ext: f.type === "image/jpeg" ? "jpg" : f.type.slice("image/".length) },
+                  })
+                )
+              );
+              addFiles(saved);
+            })
+            .catch((err) => setAttachNote(String(err)));
+        }
+      : null;
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => onPasteRef.current?.(e);
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
+
   /** Picks files to send with the question, after any already attached. */
   const attachFiles = async () => {
     picking.current = true;
@@ -1035,9 +1162,9 @@ function App() {
   const runRecentWeb = (text: string) => {
     const q = text.slice(RECENT_WEB_PREFIX.length);
     if (!q) return;
-    const typed = trigger + q;
-    setQuery(typed);
-    remember(typed);
+    setMode("web");
+    setQuery(q);
+    remember(q, true);
     const url = urlOf(q);
     if (url) openUrl(url);
     else if (provider) searchProvider(q);
@@ -1059,7 +1186,7 @@ function App() {
   /** Enter on a typed URL: opens the site in the chosen browser. */
   const openTypedUrl = () => {
     if (urlQuery === null) return;
-    remember(query);
+    remember(webQuery ?? query, webQuery !== null);
     openUrl(urlQuery);
   };
 
@@ -1116,6 +1243,8 @@ function App() {
     // A name being edited in its row takes its own keys, but for moving to
     // another row.
     if ((e.target as HTMLElement).closest("[data-rename]") && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    // So does a clip's keywords box.
+    if ((e.target as HTMLElement).closest("[data-keywords]")) return;
     if (snapMode) {
       if (snap.handleKey(e)) {
         e.preventDefault();
@@ -1132,15 +1261,52 @@ function App() {
     // Tab moves along the mode pills, Shift+Tab back. Ctrl+Tab does what Tab
     // did before them: the browser for a web search or URL, the type pills
     // for files.
+    // Ctrl+Shift+V opens the clipboard history, and closes it again.
+    if (e.key.toLowerCase() === "v" && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      switchMode(mode === "clipboard" ? "files" : "clipboard");
+      return;
+    }
     if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
       e.stopPropagation();
-      const at = SEARCH_MODES.indexOf(mode);
+      // Along the pills as they're laid out, Clipboard last.
+      const order: SearchMode[] = [...SEARCH_MODES, "clipboard"];
       const step = e.shiftKey ? -1 : 1;
-      switchMode(SEARCH_MODES[(at + step + SEARCH_MODES.length) % SEARCH_MODES.length]);
+      switchMode(order[(order.indexOf(mode) + step + order.length) % order.length]);
       return;
     }
-    if (query === "" && e.key !== "Tab") {
+    // Backspace in an empty box goes back to searching files.
+    if (e.key === "Backspace" && query === "" && mode !== "files") {
+      e.preventDefault();
+      e.stopPropagation();
+      setMode("files");
+      return;
+    }
+    if (clipMode) {
+      const current = clipActive === null ? undefined : clips[clipActive];
+      const key = e.key.toLowerCase();
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (!clips.length) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        setClipError(null);
+        setClipActive((i) => (i === null ? 0 : (i + step + clips.length) % clips.length));
+      } else if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (current) pickClip(current, e.ctrlKey);
+      } else if (e.ctrlKey && !e.shiftKey && !e.altKey && (key === "p" || key === "k" || key === "d")) {
+        // Ctrl+P would print, Ctrl+K and Ctrl+D do nothing in the box.
+        e.preventDefault();
+        e.stopPropagation();
+        if (current) runClipAction(current, key === "p" ? "pin" : key === "k" ? "keywords" : "delete");
+      }
+      return;
+    }
+    if (mode === "files" && query === "" && e.key !== "Tab") {
       // The recent searches listed under the empty box: ArrowDown enters the
       // list, ArrowUp walks back up and out (with nothing highlighted it
       // still recalls history), Enter runs the highlighted one and Escape
@@ -1232,14 +1398,14 @@ function App() {
     const current = activeIndex === null ? undefined : visible[activeIndex];
     const plain = !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      if (!visible.length) return;
+      if (!rowCount) return;
       e.preventDefault();
       e.stopPropagation();
       const step = e.key === "ArrowDown" ? 1 : -1;
       // Out of the name box too: with one row, the active row doesn't change.
       if (renamingId !== null) leaveRename("row");
       setRowAction(null);
-      setActiveIndex((i) => (i === null ? 0 : (i + step + visible.length) % visible.length));
+      setActiveIndex((i) => (i === null ? 0 : (i + step + rowCount) % rowCount));
     } else if (e.key === "ArrowRight" && plain && current && current.type !== "app") {
       // Onto the row's buttons, once the caret is at the end of the text:
       // before that, ArrowRight still moves the caret.
@@ -1309,7 +1475,7 @@ function App() {
         if (showRecentWeb && recentWebActive !== null) runRecentWeb(recentWeb[recentWebActive]);
         return;
       }
-      remember(query);
+      remember(webQuery, true);
       // Ctrl+Enter searches in the browser even with a provider.
       if (!provider || ctrl) {
         searchWeb(settings.web, webQuery, browser.id).catch((err) => console.error("Failed to open browser:", err));
@@ -1320,8 +1486,26 @@ function App() {
       }
       return;
     }
+    if (fallbackActive !== null) {
+      runFallback(FALLBACKS[fallbackActive]);
+      return;
+    }
     const r = visible[activeIndex ?? 0];
     if (r) openResult(r, ctrl !== enterReveals);
+  };
+
+  /** A fallback row picked: the file search's text, asked of the AI or
+   *  searched on the web, in that mode. */
+  const runFallback = (f: Fallback) => {
+    if (!fallbackText) return;
+    if (f === "web") {
+      runRecentWeb(RECENT_WEB_PREFIX + fallbackText);
+      return;
+    }
+    setMode("ai");
+    focusSearchBox();
+    // Without an AI chosen, the AI row says where to choose one.
+    if (aiProvider) askQuestion(fallbackText, sentFiles);
   };
 
   // Hide window when pressing Escape (an open menu takes it first)
@@ -1336,14 +1520,18 @@ function App() {
   const showResults = (ready || contentQuery !== null) && results.length > 0;
   // Inside files with nothing listed: a hint, or why there's nothing.
   const showContentNotice = contentQuery !== null && !showResults && (contentQuery === "" || contentShown !== null);
+  // Nothing until the first list is in, so an empty panel doesn't flash.
+  const showClipPanel = clipMode && (!clipboardOn || clipsFor !== null);
   const showPanel =
+    showClipPanel ||
+    (!clipMode && index.kind !== "ready" && index.kind !== "checking") ||
     webQuery !== null ||
     aiQuery !== null ||
     urlQuery !== null ||
     showResults ||
+    showFallbacks ||
     showContentNotice ||
-    showRecentFiles ||
-    (index.kind !== "ready" && index.kind !== "checking");
+    showRecentFiles;
 
   // The menu at the end of the web-search and URL rows: the browser to open
   // in and, for a web search, what searches it (an engine in the browser, or
@@ -1510,8 +1698,8 @@ function App() {
         <SearchBox
           ref={searchRef}
           maxRows={4}
-          value={snapMode ? snap.query : boxText}
-          onValueChange={snapMode ? snap.setQuery : setBoxText}
+          value={snapMode ? snap.query : query}
+          onValueChange={snapMode ? snap.setQuery : setQuery}
           // "2+3=" already ends in "=": just the answer after it.
           ghost={snapMode || calcAnswer === null ? undefined : query.trimEnd().endsWith("=") ? calcAnswer : `= ${calcAnswer}`}
           placeholder={
@@ -1523,7 +1711,9 @@ function App() {
                   ? "find words inside your files"
                   : mode === "ai"
                     ? `ask ${aiProvider ? aiProvider.short : "AI"} anything`
-                    : "what should i look for you?"
+                    : mode === "clipboard"
+                      ? "search what you copied"
+                      : "what should i look for you?"
           }
           className="gap-0! bg-black! p-[5px]! text-white"
           style={{ boxShadow: panelShadow }}
@@ -1539,7 +1729,7 @@ function App() {
                 onClick={attachFiles}
                 disabled={attached.length >= ATTACHABLE.max}
                 title={
-                  attached.length >= ATTACHABLE.max ? `Up to ${ATTACHABLE.max} files` : "Attach a PDF, an image or a text file"
+                  attached.length >= ATTACHABLE.max ? `Up to ${ATTACHABLE.max} files` : "Attach a PDF, an image or a text file, or paste one with Ctrl+V"
                 }
                 // Concentric with the bar: its radius less the 5px between them.
                 style={{ borderRadius: nestedRadius(shape.containerRadius, BAR_INSET) }}
@@ -1592,10 +1782,46 @@ function App() {
           <div
             // Rises in when it first appears (results, the web search row or
             // the indexing panel); transform only, so the window resizes once.
-            className="mt-2 origin-top overflow-hidden rounded-xl bg-black text-white motion-safe:animate-rise-in"
+            // mt-[7px]: 8px from the pills' ring, as from the bar (mode-pills.tsx).
+            className="mt-[7px] origin-top overflow-hidden rounded-xl bg-black text-white motion-safe:animate-rise-in"
             style={{ boxShadow: panelShadow }}
           >
-            {urlQuery !== null ? (
+            {clipMode ? (
+              !clipboardOn ? (
+                <div className="flex items-center gap-3 p-3">
+                  <p className="min-w-0 flex-1 text-[12px] leading-4 text-zinc-400">
+                    Clipboard history is off. Turn it on to find what you copy here, kept encrypted on this PC.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={turnOnClipboard}
+                    className="shrink-0 rounded-md bg-white px-2.5 py-1 text-[11px] leading-4 font-medium text-black hover:bg-white/90"
+                  >
+                    Turn on
+                  </button>
+                </div>
+              ) : clips.length ? (
+                <ClipboardList
+                  clips={clips}
+                  activeIndex={clipActive}
+                  onActiveIndexChange={setClipActive}
+                  onPick={pickClip}
+                  onAction={runClipAction}
+                  editingId={clipEditing}
+                  onKeywordsSubmit={submitClipKeywords}
+                  onKeywordsCancel={cancelClipKeywords}
+                  rowError={clipError}
+                  // Less the row of keys under the list.
+                  maxHeight={resultsMaxHeight(screenHeight) - 30}
+                />
+              ) : (
+                <p role="status" className="p-3 text-[12px] leading-4 text-zinc-400">
+                  {clipsFor?.trim()
+                    ? `Nothing you copied matches “${clipsFor.trim()}”.`
+                    : "Nothing copied yet. Copy some text or files and it shows up here, kept encrypted on this PC."}
+                </p>
+              )
+            ) : urlQuery !== null ? (
               <div className="flex items-center gap-2 pr-2">
                 <button
                   type="button"
@@ -1727,7 +1953,7 @@ function App() {
                     type="button"
                     onClick={() => {
                       if (!webQuery) return;
-                      remember(query);
+                      remember(webQuery, true);
                       if (provider) searchProvider(webQuery);
                       else searchWeb(settings.web, webQuery, browser.id);
                     }}
@@ -1793,22 +2019,37 @@ function App() {
                   </div>
                 )}
               </>
-            ) : showResults ? (
-              <SearchResults
-                results={visible}
-                activeIndex={activeIndex}
-                onActiveIndexChange={setActiveIndex}
-                // A click is like Enter, Ctrl+click like Ctrl+Enter.
-                onOpen={(r, ctrl) => openResult(r, ctrl !== enterReveals)}
-                actionIndex={rowAction}
-                onAction={runRowAction}
-                renamingId={renamingId}
-                onRenameSubmit={submitRename}
-                onRenameCancel={cancelRename}
-                onRenameLeave={leaveRename}
-                rowError={rowError}
-                maxHeight={resultsMaxHeight(screenHeight)}
-              />
+            ) : showResults || showFallbacks ? (
+              <>
+                {showResults && (
+                  <SearchResults
+                    results={visible}
+                    // On a fallback row, no file row is highlighted.
+                    activeIndex={activeIndex !== null && activeIndex < visible.length ? activeIndex : null}
+                    onActiveIndexChange={setActiveIndex}
+                    // A click is like Enter, Ctrl+click like Ctrl+Enter.
+                    onOpen={(r, ctrl) => openResult(r, ctrl !== enterReveals)}
+                    actionIndex={rowAction}
+                    onAction={runRowAction}
+                    renamingId={renamingId}
+                    onRenameSubmit={submitRename}
+                    onRenameCancel={cancelRename}
+                    onRenameLeave={leaveRename}
+                    rowError={rowError}
+                    maxHeight={resultsMaxHeight(screenHeight)}
+                  />
+                )}
+                {showFallbacks && (
+                  <FallbackRows
+                    text={fallbackText}
+                    askLabel={aiProvider ? `Ask ${aiProvider.short}` : "Ask AI"}
+                    active={fallbackActive}
+                    onActiveChange={(i) => setActiveIndex(i === null ? null : visible.length + i)}
+                    onPick={runFallback}
+                    bordered={showResults}
+                  />
+                )}
+              </>
             ) : showContentNotice ? (
               <ContentNotice query={contentQuery ?? ""} state={contentShown} />
             ) : showRecentFiles ? (
@@ -1861,7 +2102,7 @@ function ContentNotice({ query, state }: { query: string; state: ContentState["k
 }
 
 /** Recent searches in a panel of their own: file searches under the empty
- *  box, web searches under the web-search row while only "/" is typed.
+ *  box, web searches under the web-search row while nothing is typed in Web.
  *  Picking one runs it again. */
 function RecentSearches({
   label,

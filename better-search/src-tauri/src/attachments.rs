@@ -112,6 +112,98 @@ pub async fn parts(paths: Vec<String>) -> Result<Vec<Value>, String> {
     tauri::async_runtime::spawn_blocking(move || read(&paths)).await.map_err(|_| "Couldn't read the attached files.".to_string())?
 }
 
+/// Ctrl+V in Ask AI: the files copied in Explorer (or another app that puts
+/// file paths on the clipboard), in order; none when it holds something else.
+#[cfg(windows)]
+#[tauri::command]
+pub fn clipboard_files() -> Vec<String> {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard};
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+    /// The standard clipboard format for a list of files.
+    const CF_HDROP: u32 = 15;
+
+    // SAFETY: the clipboard is opened before its data is read and closed on
+    // every path after; the HDROP is the clipboard's and only read while open.
+    unsafe {
+        if IsClipboardFormatAvailable(CF_HDROP).is_err() {
+            return Vec::new();
+        }
+        // Another app may have it open for a moment.
+        let mut opened = false;
+        for _ in 0..5 {
+            if OpenClipboard(None).is_ok() {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if !opened {
+            return Vec::new();
+        }
+        let mut paths = Vec::new();
+        if let Ok(HANDLE(data)) = GetClipboardData(CF_HDROP) {
+            let drop = HDROP(data);
+            let count = DragQueryFileW(drop, u32::MAX, None);
+            for i in 0..count {
+                let len = DragQueryFileW(drop, i, None) as usize;
+                let mut buf = vec![0u16; len + 1];
+                let got = DragQueryFileW(drop, i, Some(&mut buf)) as usize;
+                if got > 0 {
+                    paths.push(String::from_utf16_lossy(&buf[..got]));
+                }
+            }
+        }
+        let _ = CloseClipboard();
+        paths
+    }
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub fn clipboard_files() -> Vec<String> {
+    Vec::new()
+}
+
+/// Pasted images are kept this long, for asking again; older ones go when
+/// another is pasted.
+const PASTED_KEPT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Ctrl+V of an image that isn't a file (a screenshot, an image copied in a
+/// browser): saved to the app's cache, so it attaches like any other file.
+/// The body is the image's bytes; the `ext` header is its type's extension.
+#[tauri::command]
+pub fn save_pasted_image(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    use tauri::Manager;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Couldn't read the pasted image.".into());
+    };
+    let ext = request.headers().get("ext").and_then(|v| v.to_str().ok()).unwrap_or("png").to_ascii_lowercase();
+    if !IMAGES.iter().any(|(e, _)| *e == ext) {
+        return Err("ChatGPT can't read that kind of image. Paste a PNG, JPEG, WebP or GIF.".into());
+    }
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(format!("The pasted image is too big to attach (over {} MB).", megabytes(MAX_FILE_BYTES)));
+    }
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("pasted");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't keep the pasted image: {e}"))?;
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+            if old.is_some_and(|age| age > PASTED_KEPT) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default();
+    // A folder each, so the chip reads "Pasted image.png" rather than a number.
+    let folder = dir.join(stamp.to_string());
+    std::fs::create_dir_all(&folder).map_err(|e| format!("Couldn't keep the pasted image: {e}"))?;
+    let path = folder.join(format!("Pasted image.{ext}"));
+    std::fs::write(&path, bytes).map_err(|e| format!("Couldn't keep the pasted image: {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

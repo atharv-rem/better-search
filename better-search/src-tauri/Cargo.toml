@@ -98,8 +98,14 @@ windows = { version = "0.62", features = [
     # too long for a Credential Manager entry.
     "Win32_Security_Cryptography",
     "Win32_System_Com",
+    # Ctrl+V of files copied in Explorer, attached to a question (attachments.rs).
+    "Win32_System_DataExchange",
     # Sidecars end with the app, even when it's killed (tie_to_app).
     "Win32_System_JobObjects",
+    # The clipboard history (clipboard.rs): reading and writing the
+    # clipboard's memory blocks, and the module its listener window belongs to.
+    "Win32_System_Memory",
+    "Win32_System_LibraryLoader",
     # The app's own processes, for the memory readout and the trim on hide.
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_ProcessStatus",

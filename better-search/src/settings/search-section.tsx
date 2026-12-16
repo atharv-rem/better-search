@@ -4,14 +4,17 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { SEARCH_ENGINES, webSearchUrl, type Settings } from "@/lib/settings";
+import { backend, type ClipStats } from "@/lib/backend";
 import { BrowserIcon, useInstalledBrowsers } from "@/components/browser-icon";
 import {
   CheckNavIcon,
   ClearNavIcon,
+  ClipboardNavIcon,
   EnterNavIcon,
   EyeNavIcon,
   FileNavIcon,
   FolderOpenNavIcon,
+  GlobeNavIcon,
   HistoryNavIcon,
   MagnifierNavIcon,
   TrashNavIcon,
@@ -166,7 +169,70 @@ export function SearchSection({ settings, save }: { settings: Settings; save: Sa
           />
         </Row>
       </Group>
+      <ClipboardGroup settings={settings} save={save} />
     </>
+  );
+}
+
+/** The clipboard history: on or off (off deletes it), and clearing it. */
+function ClipboardGroup({ settings, save }: { settings: Settings; save: Save }) {
+  const on = settings.clipboard.enabled;
+  const [stats, setStats] = useState<ClipStats | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [cleared, setCleared] = useState(false);
+  const refresh = () =>
+    backend
+      .clipStats()
+      .then(setStats)
+      .catch(() => setStats(null));
+  useEffect(() => {
+    refresh();
+  }, [on]);
+  const kept = stats?.exists ? stats.clips : 0;
+  const pinned = stats?.exists ? stats.pinned : 0;
+  return (
+    <Group footer="Kept on this PC only, encrypted for your Windows account. Anything a password manager marks as private is never kept.">
+      <Row
+        label="Clipboard history"
+        description={
+          on
+            ? kept
+              ? `${kept.toLocaleString()} ${kept === 1 ? "clip" : "clips"} kept${pinned ? `, ${pinned} pinned` : ""}. Find them with the Clipboard pill or Ctrl + Shift + V. Turning this off deletes them.`
+              : "Find what you copy with the Clipboard pill or Ctrl + Shift + V. Turning this off deletes the history."
+            : "Keep what you copy, to search and paste it again from the search window."
+        }
+        error={error}
+        icon={<ClipboardNavIcon size={18} />}
+      >
+        {on && kept > pinned && (
+          <ActionButton
+            disabled={cleared}
+            title={pinned ? "Pinned clips stay" : undefined}
+            onClick={() =>
+              backend
+                .clearClips()
+                .then(() => {
+                  setCleared(true);
+                  setError(null);
+                  refresh();
+                })
+                .catch((err) => setError(String(err)))
+            }
+          >
+            {cleared ? <CheckNavIcon size={14} /> : <TrashNavIcon size={14} />}
+            {cleared ? "Cleared" : "Clear"}
+          </ActionButton>
+        )}
+        <Switch
+          checked={on}
+          onChange={(enabled) => {
+            setCleared(false);
+            save((s) => ({ ...s, clipboard: { ...s.clipboard, enabled } }));
+          }}
+          label="Clipboard history"
+        />
+      </Row>
+    </Group>
   );
 }
 
@@ -215,8 +281,9 @@ export function WebSection({ settings, save }: { settings: Settings; save: Save 
       <section className="flex flex-col gap-3 rounded-xl bg-[#0c0c0c] p-4 ring-1 ring-white/[0.07]">
         <div className="flex h-10 items-center gap-2.5 rounded-lg bg-black px-3 ring-1 ring-white/10">
           <MagnifierNavIcon size={14} className="shrink-0 text-zinc-500" />
-          <span className="grid h-5 min-w-5 place-items-center rounded-[5px] bg-white/[0.08] px-1 font-mono text-[11px] text-zinc-200 ring-1 ring-white/10">
-            {web.trigger}
+          <span className="flex h-5 shrink-0 items-center gap-1 rounded-[5px] bg-red-950 px-1.5 text-[11px] text-red-200 ring-1 ring-red-400/45">
+            <GlobeNavIcon size={11} className="text-red-400" />
+            Web
           </span>
           <span className="truncate text-[13px] text-white">{example}</span>
           <span className="h-4 w-px shrink-0 bg-white/70 motion-safe:animate-pulse" />

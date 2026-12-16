@@ -22,6 +22,30 @@ export interface SearchResult {
   app_id?: string;
 }
 
+/** One copy in the clipboard history (backend's internal/clipboard). */
+export interface ClipItem {
+  id: number;
+  /** "files": files copied in Explorer, `preview` their paths one per line. */
+  kind: "text" | "files";
+  /** The start of the text, on one line for text. */
+  preview: string;
+  /** The user's own words for it, searched with its text. */
+  keywords: string;
+  pinned: boolean;
+  /** Unix ms. */
+  created: number;
+  used: number;
+  chars: number;
+  lines: number;
+}
+
+export interface ClipStats {
+  exists: boolean;
+  clips: number;
+  pinned: number;
+  bytes: number;
+}
+
 export type StorageKindId = "apps" | "documents" | "images" | "videos" | "audio" | "code" | "archives" | "system" | "other";
 
 /** One kind of file in the index (backend's database/storage.go). */
@@ -169,6 +193,34 @@ export const backend = {
    *  "disk_full" (before asking) if the index's drive is short of space. */
   async reindex(): Promise<void> {
     await request("reindex");
+  },
+
+  /** The clipboard history matching every word of `query` (all of it when
+   *  empty): pinned clips first, then the most recently copied. */
+  async clips(query: string, limit = 100): Promise<ClipItem[]> {
+    const msg = await request("clip_search", { query, limit });
+    return (msg.results as ClipItem[]) ?? [];
+  },
+
+  async pinClip(id: number, pinned: boolean): Promise<void> {
+    await request("clip_pin", { clip_id: id, pinned });
+  },
+
+  async setClipKeywords(id: number, keywords: string): Promise<void> {
+    await request("clip_keywords", { clip_id: id, keywords });
+  },
+
+  async deleteClip(id: number): Promise<void> {
+    await request("clip_delete", { clip_id: id });
+  },
+
+  /** Deletes every clip but the pinned ones. */
+  async clearClips(): Promise<void> {
+    await request("clip_clear");
+  },
+
+  async clipStats(): Promise<ClipStats> {
+    return (await request("clip_status")).data as ClipStats;
   },
 
   onEvent(fn: (e: BackendEvent) => void): () => void {

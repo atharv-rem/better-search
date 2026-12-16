@@ -22,8 +22,6 @@ export interface Settings {
     show_preview: boolean;
     /** List the last searches under the empty search box. */
     remember_recent: boolean;
-    /** What a search starts with to search inside files, like "\". */
-    content_trigger: string;
   };
   web: {
     engine: SearchEngineId | "custom";
@@ -34,16 +32,12 @@ export interface Settings {
     /** "browser" opens web searches in the browser; a provider shows its
      *  results in the search window, with the user's key for it. */
     provider: ProviderId | "browser";
-    /** What a search starts with to search the web, like "/". */
-    trigger: string;
   };
   /** Answers from an AI model (ai.rs). */
   ai: {
     provider: AiProviderId | "off";
     /** The model picked for each provider; one without uses its default. */
     models: Partial<Record<AiProviderId, string>>;
-    /** What a search starts with to ask the AI, like "?". */
-    trigger: string;
     /** Search the web first, with the web search's provider, and answer
      *  from the results. */
     web_sources: boolean;
@@ -60,6 +54,11 @@ export interface Settings {
     /** Empty for the user's Desktop, Documents, Pictures and Downloads. */
     folders: string[];
   };
+  /** Keeping what's copied, encrypted on this PC, to find it again from the
+   *  Clipboard pill. Turning it off deletes the history. */
+  clipboard: {
+    enabled: boolean;
+  };
   /** The search window's zoom, on top of Windows' display scaling: 1 is
    *  100%. The shell keeps it within `UI_SCALE_MIN`..`UI_SCALE_MAX`. */
   ui_scale: number;
@@ -70,10 +69,6 @@ export interface Settings {
   index_folder: string;
 }
 
-export const DEFAULT_WEB_TRIGGER = "/";
-export const DEFAULT_CONTENT_TRIGGER = "\\";
-export const DEFAULT_AI_TRIGGER = "?";
-
 /** Until the saved ones arrive. Matches `Settings::default` in settings.rs. */
 export const DEFAULT_SETTINGS: Settings = {
   shortcut: "Alt+S",
@@ -83,12 +78,12 @@ export const DEFAULT_SETTINGS: Settings = {
     clear_on_close: false,
     show_preview: true,
     remember_recent: true,
-    content_trigger: DEFAULT_CONTENT_TRIGGER,
   },
-  web: { engine: "google", custom_url: "", browser: "default", provider: "browser", trigger: DEFAULT_WEB_TRIGGER },
-  ai: { provider: "off", models: {}, trigger: DEFAULT_AI_TRIGGER, web_sources: true },
+  web: { engine: "google", custom_url: "", browser: "default", provider: "browser" },
+  ai: { provider: "off", models: {}, web_sources: true },
   indexing: { excluded_drives: [], excluded_folders: [] },
   images: { enabled: false, folders: [] },
+  clipboard: { enabled: true },
   ui_scale: 1,
   // Only a fallback for a failed read; the first-run screen is the shell's call.
   onboarded: true,

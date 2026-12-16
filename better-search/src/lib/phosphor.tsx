@@ -109,7 +109,11 @@ export const MinusIcon = icon("minus");
 export const PencilSimpleIcon = icon("pencil-simple");
 export const PlusIcon = icon("plus");
 export const PowerIcon = icon("power");
+// Not Phosphor's own: drawn on its 256 grid with its regular stroke (16), for
+// the clipboard history's pins and keywords.
+export const PushPinIcon = icon("push-pin");
 export const ShieldCheckIcon = icon("shield-check");
+export const TagIcon = icon("tag");
 export const TerminalIcon = icon("terminal");
 export const TrashIcon = icon("trash");
 export const XIcon = icon("x");

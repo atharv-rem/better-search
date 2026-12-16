@@ -541,7 +541,7 @@ export function ImageIndexing({ settings, save }: { settings: Settings; save: Sa
   const description = !enabled
     ? stored?.exists
       ? `Off: images aren't read or shown in results. Their text is kept (${fileSize(stored.bytes)}) until you delete it.`
-      : `Reads the words in screenshots and photos with Windows' text recognition, so a search starting with ${settings.search.content_trigger} finds them.`
+      : `Reads the words in screenshots and photos with Windows' text recognition, so a search in Inside files finds them.`
     : progress?.running
       ? progress.total > 0
         ? `Reading images… ${progress.done.toLocaleString()} of ${progress.total.toLocaleString()}`

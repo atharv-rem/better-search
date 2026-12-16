@@ -25,6 +25,8 @@ pub struct Settings {
     pub indexing: IndexingSettings,
     /// Reading the text in images with Windows' OCR (images.rs).
     pub images: ImageSettings,
+    /// Keeping what's copied, to find it again from the search (clipboard.rs).
+    pub clipboard: ClipboardSettings,
     /// The search window's zoom, on top of Windows' display scaling: 1.0 is
     /// 100%. Changed in steps of `UI_SCALE_STEP`.
     pub ui_scale: f64,
@@ -55,10 +57,6 @@ pub struct SearchSettings {
     pub show_preview: bool,
     /// List the last searches under the empty search box (recent.rs).
     pub remember_recent: bool,
-    /// What a search starts with to search inside files (with Windows Search)
-    /// instead of their names, like "\". It pairs with the web search's "/",
-    /// and no file name can contain it.
-    pub content_trigger: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -74,8 +72,6 @@ pub struct WebSettings {
     /// `web_search::PROVIDERS` shows its results in the search window, with
     /// the user's key for it.
     pub provider: String,
-    /// What a search starts with to search the web instead of files, like "/".
-    pub trigger: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -86,8 +82,6 @@ pub struct AiSettings {
     /// The model picked for each provider, by provider; a provider without one
     /// uses its default.
     pub models: BTreeMap<String, String>,
-    /// What a search starts with to ask the AI instead, like "?".
-    pub trigger: String,
     /// Search the web first (with the web search's provider, when there is
     /// one) and answer from the results, citing them.
     pub web_sources: bool,
@@ -115,13 +109,20 @@ pub struct ImageSettings {
     pub folders: Vec<String>,
 }
 
+/// On by default: it's kept on this PC only, encrypted for the Windows user.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClipboardSettings {
+    pub enabled: bool,
+}
+
+impl Default for ClipboardSettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
 pub const DEFAULT_SHORTCUT: &str = "Alt+S";
-const DEFAULT_WEB_TRIGGER: &str = "/";
-/// The first is the default; the others stand in when the web search's
-/// shortcut already is it.
-const CONTENT_TRIGGERS: [&str; 3] = ["\\", ";", "~"];
-/// As `CONTENT_TRIGGERS`, for asking the AI.
-const AI_TRIGGERS: [&str; 3] = ["?", "!", ">"];
 const UI_SCALE_STEP: f64 = 0.1;
 const ENGINES: [&str; 9] = [
     "google",
@@ -144,6 +145,7 @@ impl Default for Settings {
             ai: AiSettings::default(),
             indexing: IndexingSettings::default(),
             images: ImageSettings::default(),
+            clipboard: ClipboardSettings::default(),
             ui_scale: 1.0,
             onboarded: false,
             index_folder: String::new(),
@@ -159,20 +161,19 @@ impl Default for SearchSettings {
             clear_on_close: false,
             show_preview: true,
             remember_recent: true,
-            content_trigger: CONTENT_TRIGGERS[0].into(),
         }
     }
 }
 
 impl Default for WebSettings {
     fn default() -> Self {
-        Self { engine: "google".into(), custom_url: String::new(), browser: "default".into(), provider: "browser".into(), trigger: DEFAULT_WEB_TRIGGER.into() }
+        Self { engine: "google".into(), custom_url: String::new(), browser: "default".into(), provider: "browser".into() }
     }
 }
 
 impl Default for AiSettings {
     fn default() -> Self {
-        Self { provider: "off".into(), models: BTreeMap::new(), trigger: AI_TRIGGERS[0].into(), web_sources: true }
+        Self { provider: "off".into(), models: BTreeMap::new(), web_sources: true }
     }
 }
 
@@ -187,36 +188,12 @@ pub fn path(app: &AppHandle) -> Option<PathBuf> {
 pub fn load(app: &AppHandle) -> Settings {
     let Some(path) = path(app) else { return Settings::default() };
     match std::fs::read_to_string(&path) {
-        Ok(text) => with_free_content_trigger(serde_json::from_str(&text).unwrap_or_else(|e| {
+        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
             log::warn!("Couldn't read the settings file {}, so using the default settings. Details: {e}", path.display());
             Settings::default()
-        })),
+        }),
         Err(_) => Settings::default(),
     }
-}
-
-/// One shortcut starting with the other would leave one of the two searches
-/// out of reach.
-fn triggers_clash(a: &str, b: &str) -> bool {
-    a.starts_with(b) || b.starts_with(a)
-}
-
-/// Settings from before the content search (or asking the AI) have its
-/// default shortcut, which another search's may already be: another then, or
-/// every save would fail.
-fn with_free_content_trigger(mut s: Settings) -> Settings {
-    if triggers_clash(&s.search.content_trigger, &s.web.trigger) {
-        if let Some(t) = CONTENT_TRIGGERS.iter().find(|t| !triggers_clash(t, &s.web.trigger)) {
-            s.search.content_trigger = (*t).into();
-        }
-    }
-    let taken = |t: &str| triggers_clash(t, &s.web.trigger) || triggers_clash(t, &s.search.content_trigger);
-    if taken(&s.ai.trigger) {
-        if let Some(t) = AI_TRIGGERS.iter().find(|t| !taken(t)) {
-            s.ai.trigger = (*t).into();
-        }
-    }
-    s
 }
 
 /// Writes to a temporary file first, so the indexer never reads half a file.
@@ -253,32 +230,6 @@ fn validate(mut s: Settings) -> Result<Settings, String> {
         s.web.provider = "browser".into();
     }
 
-    // Symbols only, so it can't swallow ordinary file searches.
-    s.web.trigger = s.web.trigger.trim().to_string();
-    let n = s.web.trigger.chars().count();
-    if !(1..=2).contains(&n) || !s.web.trigger.chars().all(|c| c.is_ascii_punctuation()) {
-        return Err("The web search shortcut has to be one or two symbols, like / or #".into());
-    }
-    // "=" starts a calculation; as the trigger it would turn every one into a
-    // web search.
-    if s.web.trigger.starts_with('=') {
-        return Err("= is the calculator's; pick another symbol for web search".into());
-    }
-    s.search.content_trigger = s.search.content_trigger.trim().to_string();
-    let n = s.search.content_trigger.chars().count();
-    if !(1..=2).contains(&n) || !s.search.content_trigger.chars().all(|c| c.is_ascii_punctuation()) {
-        return Err("The file contents shortcut has to be one or two symbols, like \\ or ;".into());
-    }
-    if s.search.content_trigger.starts_with('=') {
-        return Err("= is the calculator's; pick another symbol for searching file contents".into());
-    }
-    if triggers_clash(&s.search.content_trigger, &s.web.trigger) {
-        return Err(format!(
-            "{} is too close to the web search's {}; pick a symbol that doesn't start with the other",
-            s.search.content_trigger, s.web.trigger
-        ));
-    }
-
     if !crate::ai::PROVIDERS.contains(&s.ai.provider.as_str()) {
         s.ai.provider = "off".into();
     }
@@ -287,23 +238,6 @@ fn validate(mut s: Settings) -> Result<Settings, String> {
         .map(|(provider, model)| (provider, model.trim().to_string()))
         .filter(|(provider, model)| crate::ai::PROVIDERS.contains(&provider.as_str()) && !model.is_empty() && model.len() <= 200)
         .collect();
-    s.ai.trigger = s.ai.trigger.trim().to_string();
-    let n = s.ai.trigger.chars().count();
-    if !(1..=2).contains(&n) || !s.ai.trigger.chars().all(|c| c.is_ascii_punctuation()) {
-        return Err("The ask AI shortcut has to be one or two symbols, like ? or !".into());
-    }
-    if s.ai.trigger.starts_with('=') {
-        return Err("= is the calculator's; pick another symbol for asking AI".into());
-    }
-    for (other, what) in [(&s.web.trigger, "web search"), (&s.search.content_trigger, "file contents search")] {
-        if triggers_clash(&s.ai.trigger, other) {
-            return Err(format!(
-                "{} is too close to the {what}'s {other}; pick a symbol that doesn't start with the other",
-                s.ai.trigger
-            ));
-        }
-    }
-
     let mut folders: Vec<String> = Vec::new();
     for f in &s.indexing.excluded_folders {
         let f = f.trim().trim_end_matches(['\\', '/']).to_string();
@@ -392,10 +326,11 @@ pub fn update_settings(app: AppHandle, state: State<'_, SettingsState>, settings
             log::warn!("Couldn't clear the list of recent searches after remembering them was turned off. Details: {e}");
         }
     }
-    let old_images = std::mem::replace(&mut *current, settings.clone()).images;
+    let old = std::mem::replace(&mut *current, settings.clone());
     drop(current);
     let _ = app.emit("settings-changed", &settings);
-    crate::images::settings_changed(&app, &old_images, &settings.images);
+    crate::images::settings_changed(&app, &old.images, &settings.images);
+    crate::clipboard::settings_changed(&app, old.clipboard.enabled, settings.clipboard.enabled);
     Ok(settings)
 }
 
@@ -486,74 +421,12 @@ pub fn list_drives() -> Vec<Drive> {
 mod tests {
     use super::*;
 
-    fn with_trigger(trigger: &str) -> Result<Settings, String> {
-        let mut s = Settings::default();
-        s.web.trigger = trigger.into();
-        validate(s)
-    }
-
     #[test]
-    fn web_trigger_is_one_or_two_symbols() {
-        assert_eq!(with_trigger(" ## ").unwrap().web.trigger, "##");
-        assert!(with_trigger("").is_err());
-        assert!(with_trigger("abc").is_err());
-        assert!(with_trigger("///").is_err());
-    }
-
-    fn with_content_trigger(trigger: &str) -> Result<Settings, String> {
-        let mut s = Settings::default();
-        s.search.content_trigger = trigger.into();
-        validate(s)
-    }
-
-    #[test]
-    fn content_trigger_is_symbols_apart_from_the_others() {
-        assert_eq!(with_content_trigger(" ## ").unwrap().search.content_trigger, "##");
-        assert!(with_content_trigger("").is_err());
-        assert!(with_content_trigger("in").is_err());
-        assert!(with_content_trigger("=").is_err());
-        // The web search's is "/" by default.
-        assert!(with_content_trigger("/").is_err());
-        assert!(with_content_trigger("//").is_err());
-        assert!(with_trigger("\\").is_err());
-        assert!(with_trigger("\\/").is_err());
-    }
-
-    #[test]
-    fn old_settings_get_a_free_content_trigger() {
-        let mut s = Settings::default();
-        s.web.trigger = "\\".into();
-        assert_eq!(with_free_content_trigger(s.clone()).search.content_trigger, ";");
-        assert!(validate(with_free_content_trigger(s)).is_ok());
-        assert_eq!(with_free_content_trigger(Settings::default()).search.content_trigger, "\\");
-    }
-
-    #[test]
-    fn ai_trigger_is_apart_from_the_others() {
-        let with_ai = |trigger: &str| {
-            let mut s = Settings::default();
-            s.ai.trigger = trigger.into();
-            validate(s)
-        };
-        assert_eq!(with_ai(" !! ").unwrap().ai.trigger, "!!");
-        assert!(with_ai("").is_err());
-        assert!(with_ai("ask").is_err());
-        assert!(with_ai("=").is_err());
-        assert!(with_ai("/").is_err());
-        assert!(with_ai("\\").is_err());
-        // "?" is the AI's by default.
-        assert!(with_trigger("?").is_err());
-        assert!(with_trigger("??").is_err());
-    }
-
-    #[test]
-    fn old_settings_get_a_free_ai_trigger() {
-        let mut s = Settings::default();
-        s.web.trigger = "?".into();
-        assert_eq!(with_free_content_trigger(s.clone()).ai.trigger, "!");
-        assert!(validate(with_free_content_trigger(s)).is_ok());
-        let old: Settings = serde_json::from_str(r#"{"shortcut":"Alt+S"}"#).unwrap();
-        assert_eq!((old.ai.provider.as_str(), old.ai.trigger.as_str()), ("off", "?"));
+    fn old_settings_with_search_shortcuts_still_load() {
+        // Before the mode pills, "/", "\\" and "?" switched what a search searched.
+        let old: Settings =
+            serde_json::from_str(r##"{"search":{"content_trigger":";"},"web":{"trigger":"#"},"ai":{"trigger":"!"}}"##).unwrap();
+        assert!(validate(old).is_ok());
     }
 
     #[test]
@@ -579,10 +452,4 @@ mod tests {
         assert!(!old.images.enabled && old.images.folders.is_empty());
     }
 
-    #[test]
-    fn web_trigger_leaves_the_calculator_its_equals() {
-        assert!(with_trigger("=").is_err());
-        assert!(with_trigger("=/").is_err());
-        assert!(with_trigger("/=").is_ok());
-    }
 }

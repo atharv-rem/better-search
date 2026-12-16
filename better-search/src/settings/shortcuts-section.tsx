@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
 
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowCounterClockwiseIcon } from "@/lib/phosphor";
 import {
   ArrowOutNavIcon,
   AskNavIcon,
@@ -14,7 +13,7 @@ import {
   MagnifierNavIcon,
   SnapNavIcon,
 } from "@/lib/nav-icons";
-import { DEFAULT_AI_TRIGGER, DEFAULT_CONTENT_TRIGGER, DEFAULT_WEB_TRIGGER, type Settings } from "@/lib/settings";
+import type { Settings } from "@/lib/settings";
 import { ActionButton, Group, Keys, keysOf, Row } from "@/settings/controls";
 
 type Save = (change: (s: Settings) => Settings) => Promise<string | null>;
@@ -33,13 +32,16 @@ const SNAP_KEYS: Binding[] = [
   { keys: [["Esc"]], action: "Back to the layouts" },
 ];
 
-export function ShortcutsSection({ settings, save }: { settings: Settings; save: Save }) {
+// `save` too, as every section is given it; nothing here is saved any more.
+export function ShortcutsSection({ settings }: { settings: Settings; save: Save }) {
   const reveals = settings.search.enter_reveals;
   const searchKeys: Binding[] = [
     { keys: [["↑"], ["↓"]], action: "Move through the results" },
     { keys: [["Enter"]], action: reveals ? "Show the result in Explorer" : "Open the result" },
     { keys: [["Ctrl", "Enter"]], action: reveals ? "Open the result" : "Show the result in Explorer" },
-    { keys: [["Tab"], ["Shift", "Tab"]], action: "Switch the file type, or the browser in a web search" },
+    { keys: [["Tab"], ["Shift", "Tab"]], action: "Switch between Files, Web, Inside files, Ask AI and Clipboard" },
+    { keys: [["Ctrl", "Tab"]], action: "Switch the file type, or the browser in a web search" },
+    { keys: [["Backspace"]], action: "Back to Files, from an empty search" },
     { keys: [["Esc"]], action: "Close the search" },
   ];
 
@@ -55,25 +57,24 @@ export function ShortcutsSection({ settings, save }: { settings: Settings; save:
       </Group>
 
       <Group>
-        <TriggerRow
-          label="Web search"
-          what="the web search"
-          trigger={settings.web.trigger}
-          fallback={DEFAULT_WEB_TRIGGER}
-          example="cats"
-          does="to search the web"
+        <Row
+          label="Web"
+          description={
+            <>
+              Choose Web under the search box, type <Example>cats</Example> and press <Keys keys={["Enter"]} /> to search the web.
+            </>
+          }
           icon={<GlobeNavIcon size={18} />}
-          save={(next) => save((s) => ({ ...s, web: { ...s.web, trigger: next } }))}
         />
-        <TriggerRow
-          label="File contents"
-          what="the file contents search"
-          trigger={settings.search.content_trigger}
-          fallback={DEFAULT_CONTENT_TRIGGER}
-          example="tax notes"
-          does="to find files with those words inside, using Windows Search's index"
+        <Row
+          label="Inside files"
+          description={
+            <>
+              Choose Inside files and type <Example>tax notes</Example> to find files with those words inside, using Windows
+              Search's index.
+            </>
+          }
           icon={<FileSearchNavIcon size={18} />}
-          save={(next) => save((s) => ({ ...s, search: { ...s.search, content_trigger: next } }))}
         >
           <ActionButton
             aria-label="Open Windows indexing options"
@@ -83,16 +84,16 @@ export function ShortcutsSection({ settings, save }: { settings: Settings; save:
             <ArrowOutNavIcon size={14} />
             Indexed folders
           </ActionButton>
-        </TriggerRow>
-        <TriggerRow
+        </Row>
+        <Row
           label="Ask AI"
-          what="asking AI"
-          trigger={settings.ai.trigger}
-          fallback={DEFAULT_AI_TRIGGER}
-          example="why is the sky blue"
-          does="and press Enter to ask the AI chosen in API keys"
+          description={
+            <>
+              Choose Ask AI, type <Example>why is the sky blue</Example> and press <Keys keys={["Enter"]} /> to ask the AI chosen
+              in API keys.
+            </>
+          }
           icon={<AskNavIcon size={18} />}
-          save={(next) => save((s) => ({ ...s, ai: { ...s.ai, trigger: next } }))}
         />
         <Row
           label="Calculator"
@@ -152,73 +153,5 @@ function BindingList({ bindings }: { bindings: Binding[] }) {
         </div>
       ))}
     </dl>
-  );
-}
-
-/** A symbol typed at the start of a search to switch what it searches. */
-function TriggerRow({
-  label,
-  what,
-  trigger,
-  fallback,
-  example,
-  does,
-  icon,
-  save,
-  children,
-}: {
-  label: string;
-  /** For the input's label: "the web search". */
-  what: string;
-  trigger: string;
-  /** The default, which the reset button puts back. */
-  fallback: string;
-  example: string;
-  does: string;
-  icon: ReactNode;
-  save: (next: string) => Promise<string | null>;
-  children?: ReactNode;
-}) {
-  const [draft, setDraft] = useState(trigger);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => setDraft(trigger), [trigger]);
-
-  const apply = async (next: string) => {
-    next = next.trim();
-    if (next === trigger) return setDraft(trigger);
-    const err = await save(next);
-    setError(err);
-    if (err) setDraft(trigger);
-  };
-
-  return (
-    <Row
-      label={label}
-      description={
-        <>
-          Start a search with <Example>{trigger} {example}</Example> {does}. One or two symbols.
-        </>
-      }
-      error={error}
-      icon={icon}
-    >
-      {children}
-      {trigger !== fallback && (
-        <ActionButton aria-label={`Reset to ${fallback}`} onClick={() => apply(fallback)}>
-          <ArrowCounterClockwiseIcon size={14} />
-          Reset to {fallback}
-        </ActionButton>
-      )}
-      <input
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => apply(draft)}
-        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-        maxLength={2}
-        aria-label={`Shortcut for ${what}`}
-        spellCheck={false}
-        className="h-7 w-14 rounded-md bg-white/[0.07] px-2.5 text-center font-mono text-[13px] leading-4 font-medium text-white outline-hidden transition-colors hover:bg-white/[0.11] focus:bg-white/[0.11] focus:ring-1 focus:ring-[#6B97FF]"
-      />
-    </Row>
   );
 }
