@@ -1,5 +1,6 @@
 # On every push to main, release-please keeps a "release PR" up to date with
 # the next version number and changelog (worked out from the commit messages).
+# Once CI passes on the pushed commit, this workflow merges that PR itself.
 # Merging that PR tags the release and creates it as a draft, so nobody sees a
 # release with no installer. The build job then builds the installer, attaches
 # it plus latest.json for the in-app updater, and only then publishes the
@@ -13,16 +14,67 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  # To wait for CI's run on the pushed commit.
+  actions: read
+
+# One at a time: two pushes close together mustn't both merge the release PR.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
+  # The release PR is merged here as soon as CI passes on the commit that
+  # updated it. A merge made with GITHUB_TOKEN starts no workflow, so this
+  # run carries on with it: release-please runs again to tag the release.
   release-please:
     runs-on: ubuntu-latest
     outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
+      release_created: ${{ steps.release.outputs.release_created || steps.after-merge.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name || steps.after-merge.outputs.tag_name }}
     steps:
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      # Only a version bump and the changelog are in the release PR, and CI
+      # never runs on it (it was opened with GITHUB_TOKEN): what's tested is
+      # the commit on main it was made from.
+      - name: Wait for CI on this commit
+        if: steps.release.outputs.pr && steps.release.outputs.release_created != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # CI's run appears within seconds of the push; none at all means
+          # the push only touched what CI skips (docs, Markdown).
+          id=""
+          for _ in $(seq 1 12); do
+            id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" \
+              --event push --json databaseId --jq '.[0].databaseId // empty')
+            [ -n "$id" ] && break
+            sleep 10
+          done
+          if [ -z "$id" ]; then
+            echo "CI didn't run for $GITHUB_SHA (nothing it checks changed)."
+            exit 0
+          fi
+          # Fails this step, and so leaves the release PR open, if CI fails.
+          gh run watch "$id" -R "$GITHUB_REPOSITORY" --exit-status --interval 30 > /dev/null
+          echo "CI passed for $GITHUB_SHA."
+
+      - name: Merge the release PR
+        id: merge
+        if: steps.release.outputs.pr && steps.release.outputs.release_created != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ fromJSON(steps.release.outputs.pr).number }}
+        run: gh pr merge "$PR" -R "$GITHUB_REPOSITORY" --merge
+
+      # Sees the release PR merged: tags it and creates the draft release.
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: after-merge
+        if: steps.merge.outcome == 'success'
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json

@@ -27,6 +27,7 @@ mod recent;
 mod settings;
 mod snap;
 mod storage;
+mod update;
 mod web_search;
 use settings::SettingsState;
 
@@ -1622,7 +1623,6 @@ fn start_update_checks(app: &AppHandle) {
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        use tauri_plugin_updater::UpdaterExt;
         // Out of the way of startup: the indexer and the search window.
         tokio::time::sleep(Duration::from_secs(60)).await;
         let mut last_check: Option<SystemTime> = None;
@@ -1630,7 +1630,7 @@ fn start_update_checks(app: &AppHandle) {
             // A clock set back counts as due.
             let due = last_check.is_none_or(|t| t.elapsed().map_or(true, |since| since >= DAY));
             if due {
-                match app.updater().map_err(|e| e.to_string()) {
+                match update::updater(&app) {
                     Ok(updater) => match updater.check().await {
                         Ok(found) => {
                             last_check = Some(SystemTime::now());
@@ -1668,6 +1668,7 @@ pub fn run() {
         .manage(Watcher::default())
         .manage(BarLayout::default())
         .manage(PendingUpdate::default())
+        .manage(update::Found::default())
         .manage(PendingReplies::default())
         .manage(images::ImageIndex::default())
         .manage(Browsers::default())
@@ -1728,6 +1729,8 @@ pub fn run() {
             logs::recent_log,
             can_update,
             pending_update,
+            update::check_update,
+            update::install_update,
             settings::get_settings,
             settings::update_settings,
             settings::pause_shortcut,

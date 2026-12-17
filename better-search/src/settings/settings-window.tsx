@@ -4,8 +4,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
-import { invoke } from "@tauri-apps/api/core";
-import { check, type Update } from "@tauri-apps/plugin-updater";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { ArrowClockwiseIcon, DownloadSimpleIcon } from "@/lib/phosphor";
 import {
   GearNavIcon,
@@ -237,10 +236,16 @@ type UpdateState =
   | { kind: "unavailable" } // this build has no updater config
   | { kind: "checking" }
   | { kind: "latest" }
-  | { kind: "available"; update: Update }
+  | { kind: "available"; version: string }
   | { kind: "downloading"; percent: number | null }
   | { kind: "installing" }
   | { kind: "error"; message: string };
+
+/** install_update's progress (update.rs). */
+type UpdateProgress =
+  | { event: "Started"; data: { contentLength: number | null } }
+  | { event: "Progress"; data: { chunkLength: number } }
+  | { event: "Finished" };
 
 function UpdateSection() {
   const [version, setVersion] = useState<string | null>(null);
@@ -263,21 +268,23 @@ function UpdateSection() {
   const checkForUpdate = async () => {
     setUpdate({ kind: "checking" });
     try {
-      const found = await check();
-      setUpdate(found ? { kind: "available", update: found } : { kind: "latest" });
+      // In the shell, which waits less on a GitHub address that doesn't answer (update.rs).
+      const version = await invoke<string | null>("check_update");
+      setUpdate(version ? { kind: "available", version } : { kind: "latest" });
     } catch (err) {
       setUpdate({ kind: "error", message: `Couldn't check for updates: ${err}` });
     }
   };
 
   // Windows closes the app to run the installer, which opens it again after.
-  const install = async (found: Update) => {
+  const install = async () => {
     let total = 0;
     let done = 0;
     setUpdate({ kind: "downloading", percent: null });
     setUpdateLabel("Updating…");
     try {
-      await found.downloadAndInstall((event) => {
+      const onProgress = new Channel<UpdateProgress>();
+      onProgress.onmessage = (event) => {
         if (event.event === "Started") total = event.data.contentLength ?? 0;
         else if (event.event === "Progress") {
           done += event.data.chunkLength;
@@ -286,7 +293,8 @@ function UpdateSection() {
           setUpdate({ kind: "installing" });
           setUpdateLabel("Installing…");
         }
-      });
+      };
+      await invoke("install_update", { onProgress });
     } catch (err) {
       setUpdateLabel(null);
       setUpdate({ kind: "error", message: `Couldn't install the update: ${err}` });
@@ -298,7 +306,7 @@ function UpdateSection() {
     unavailable: "This build can't update itself.",
     checking: "Checking for updates…",
     latest: "You're on the latest version.",
-    available: update.kind === "available" ? `Version ${update.update.version} is available.` : null,
+    available: update.kind === "available" ? `Version ${update.version} is available.` : null,
     downloading:
       update.kind === "downloading"
         ? `Downloading the update${update.percent === null ? "…" : ` ${update.percent}%`}`
@@ -328,9 +336,9 @@ function UpdateSection() {
           error={update.kind === "error" ? update.message : null}
         >
           {update.kind === "available" ? (
-            <ActionButton variant="primary" onClick={() => install(update.update)}>
+            <ActionButton variant="primary" onClick={install}>
               <DownloadSimpleIcon size={14} />
-              Update to {update.update.version}
+              Update to {update.version}
             </ActionButton>
           ) : (
             update.kind !== "unavailable" && (
