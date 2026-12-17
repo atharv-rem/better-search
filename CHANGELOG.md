@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/atharv-rem/better-search/compare/v0.8.0...v0.8.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* backend not working ([974aa7e](https://github.com/atharv-rem/better-search/commit/974aa7ebdab9a8030ff9c60add6d620e3e317836))
+
 ## [0.8.0](https://github.com/atharv-rem/better-search/compare/v0.7.0...v0.8.0) (2026-12-17)
 
 
