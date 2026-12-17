@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.2](https://github.com/atharv-rem/better-search/compare/v0.8.1...v0.8.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* slow update ([a78e416](https://github.com/atharv-rem/better-search/commit/a78e416aba690e7d060a4034fcff8e3cfc16f0b6))
+
 ## [0.8.1](https://github.com/atharv-rem/better-search/compare/v0.8.0...v0.8.1) (2026-12-17)
 
 
