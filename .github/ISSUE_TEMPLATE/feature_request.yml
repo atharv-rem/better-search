@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest something new for Better Search, or a change to something it already does.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The task or problem behind the idea, for example "I search for the same few folders all day and have to type their names every time."
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Better Search to do?
+      description: How you picture it working.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do today instead?
+      description: Workarounds, or other tools that already do this.

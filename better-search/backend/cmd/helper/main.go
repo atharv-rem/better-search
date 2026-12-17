@@ -4,12 +4,12 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -119,10 +119,24 @@ func main() {
 	log.Println("Search backend ready for searches.")
 
 	// Read input from Stdin (sent by Tauri IPC)
-	scanner := bufio.NewScanner(os.Stdin)
+	lines := newLineReader(os.Stdin, maxRequestBytes)
 
-	for scanner.Scan() {
-		line := scanner.Text()
+	for {
+		raw, err := lines.next()
+		if errors.Is(err, errLineTooLong) {
+			// Its id is in the skipped line, so the request waits until it's
+			// given up; the backend reads on.
+			log.Printf("WARN: Skipped a request longer than %d MiB from the app. Details: %v", maxRequestBytes>>20, err)
+			out.Error("", "", err.Error())
+			continue
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				log.Printf("WARN: Lost the connection to the app, so the search backend is stopping. Details: %v", err)
+			}
+			break
+		}
+		line := string(raw)
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
@@ -331,10 +345,6 @@ func main() {
 		default:
 			out.Error(req.ID, req.Type, "unknown request type")
 		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		log.Printf("WARN: Lost the connection to the app, so the search backend is stopping. Details: %v", err)
 	}
 
 	log.Println("Search backend stopping: the app closed its connection.")
