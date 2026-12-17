@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.8.0](https://github.com/atharv-rem/better-search/compare/v0.7.0...v0.8.0) (2026-12-17)
+
+
+### Features
+
+* added chatgpt signin ([ed82e14](https://github.com/atharv-rem/better-search/commit/ed82e147f2d4d58cabc638bbe46238ae02fd1a9d))
+* added clipboard history search ([a42e316](https://github.com/atharv-rem/better-search/commit/a42e3164253ae93d28324b49ed22c612521b266f))
+
+
+### Bug Fixes
+
+* added openrouter signin ([5f8e2ec](https://github.com/atharv-rem/better-search/commit/5f8e2ecddcb5a29e7c22a687beedf761547f384c))
+* adhered to chatgpt licensing ([117a54d](https://github.com/atharv-rem/better-search/commit/117a54dbd55266cf49e2337fc549374a2601a22f))
+* security vulnerabilities ([33301f7](https://github.com/atharv-rem/better-search/commit/33301f7347e50112d75c2ffcfb0c0fa59190a669))
+* some ui issue ([11a4d8c](https://github.com/atharv-rem/better-search/commit/11a4d8c5dd6b557284e14147ac0dd273c6c7a82c))
+* some ui issue ([7807c9f](https://github.com/atharv-rem/better-search/commit/7807c9f16106fa8610e2fb053d5615c5b8ede3a4))
+
 ## [0.7.0](https://github.com/atharv-rem/better-search/compare/v0.6.1...v0.7.0) (2026-12-14)
 
 
