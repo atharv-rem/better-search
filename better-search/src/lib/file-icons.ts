@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import {
   AppWindowIcon as AppWindow,
   DiscIcon as Disc,
@@ -123,4 +126,9 @@ const BY_EXTENSION: Record<string, FileIconSpec> = {
 export function iconOf(result: SearchResult): FileIconSpec {
   if (result.type === "directory") return FOLDER;
   return BY_EXTENSION[extensionOf(result.name)] ?? GROUP_ICON[groupOf(result)];
+}
+
+/** A file's icon from its name alone: the files attached to a question. */
+export function iconOfName(name: string): FileIconSpec {
+  return iconOf({ name, type: "file" } as SearchResult);
 }

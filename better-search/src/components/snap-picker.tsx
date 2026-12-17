@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { AppWindowIcon } from "@/lib/phosphor";
 import { cn } from "@/lib/utils";
@@ -9,7 +12,7 @@ import { imageCache } from "@/lib/image-cache";
 import { LAYOUTS, pickKey, programName, type InstalledApp, type OpenWindow, type SnapPick, type Zone } from "@/lib/snap";
 import type { Snap } from "@/hooks/use-snap";
 
-const panel = "overflow-hidden rounded-xl bg-black text-white";
+const panel = "overflow-hidden rounded-xl bg-black/(--bar-alpha) text-white";
 
 /** Zones are drawn as squircles. The corner bends in later than a round one,
  *  so it takes about twice the radius to look as rounded. */

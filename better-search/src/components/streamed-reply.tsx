@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 // devl.dev's Streamed Reply (https://devl.dev/r/streamed-reply.json), fed a
 // real answer as it streams in rather than a finished one to play back, and
 // in the search window's look: white on black, Phosphor icons, the sites' own
@@ -8,7 +11,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "@/components/ui/preview-card";
 import { Favicon, siteOf } from "@/components/web-results";
-import { ArrowsClockwiseIcon, CheckIcon, ClipboardTextIcon } from "@/lib/phosphor";
+import { CheckNavIcon, ClipboardNavIcon, RefreshNavIcon } from "@/lib/window-icons";
 import { cn } from "@/lib/utils";
 
 export interface ReplySource {
@@ -177,11 +180,16 @@ export function StreamedReply({
         }}
         // The effect above does the anchoring; the browser's own would follow
         // the invisible copy instead.
-        className="overflow-y-auto p-3 pb-0 select-text [overflow-anchor:none]"
+        // Vertical rhythm: 14px between what's seen, as the question row above
+        // has (12px padding around its 16px lines). The answer's 20px lines
+        // carry 4px above and below the letters, and the action buttons 7px
+        // around their icons, so the padding here is less by those. None on
+        // top: the question row's own padding above it makes the 14px.
+        className="overflow-y-auto px-3 pt-0 pb-0 select-text [overflow-anchor:none]"
         style={{ maxHeight }}
       >
         {sources.length > 0 && (
-          <div aria-label="Sources" className="-mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1" role="list">
+          <div aria-label="Sources" className="-mx-1 mt-1 mb-1.5 flex gap-2 overflow-x-auto px-1 pb-1" role="list">
             {sources.map((src, i) => (
               <button
                 type="button"
@@ -279,7 +287,7 @@ export function StreamedReply({
 
       <div
         className={cn(
-          "px-3 pb-2 transition-[opacity,translate] motion-reduce:transition-none",
+          "px-3 pb-1.75 transition-[opacity,translate] motion-reduce:transition-none",
           easeOut,
           done ? "translate-y-0 opacity-100 duration-250" : "pointer-events-none translate-y-1 opacity-0 duration-120"
         )}
@@ -392,11 +400,11 @@ function Actions({ text, onRegenerate, footnote }: { text: string; onRegenerate?
   );
 
   return (
-    <div className="-ms-1.5 mt-2 flex h-7 items-center gap-0.5">
+    <div className="-ms-1.5 mt-0.75 flex h-7 items-center gap-0.5">
       <button aria-label={copied ? "Copied" : "Copy answer"} title="Copy answer" className={btn} onClick={copy} type="button">
         <span className="grid">
-          <ClipboardTextIcon size={15} className={cn(iconSwap, easeOut, copied && "scale-60 opacity-0 blur-[2px]")} />
-          <CheckIcon size={15} className={cn(iconSwap, easeOut, "text-emerald-400", !copied && "scale-60 opacity-0 blur-[2px]")} />
+          <ClipboardNavIcon size={14} className={cn(iconSwap, easeOut, copied && "scale-60 opacity-0 blur-[2px]")} />
+          <CheckNavIcon size={14} className={cn(iconSwap, easeOut, "text-emerald-400", !copied && "scale-60 opacity-0 blur-[2px]")} />
         </span>
       </button>
       {onRegenerate && (
@@ -415,7 +423,7 @@ function Actions({ text, onRegenerate, footnote }: { text: string; onRegenerate?
             className={cn("grid transition-[rotate] duration-500 motion-reduce:transition-none", easeOut)}
             style={{ rotate: `${spins * 360}deg` }}
           >
-            <ArrowsClockwiseIcon size={15} />
+            <RefreshNavIcon size={14} />
           </span>
         </button>
       )}

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 package main
 
 import (
@@ -17,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"better-search/backend/internal/clipboard"
 	"better-search/backend/internal/database"
 	"better-search/backend/internal/images"
 	"better-search/backend/internal/indexer"
@@ -78,6 +82,8 @@ func main() {
 	contents := winsearch.New()
 	// Text the shell read in images with Windows' OCR (images.go).
 	pictures := images.New(images.Path(*dbPath))
+	// What the user copied, encrypted (clipboard.go).
+	clips := clipboard.New(clipboard.Path(*dbPath))
 	startSearch := func(req ipc.Request) {
 		cancelSearch()
 		ctx, cancel := context.WithCancel(context.Background())
@@ -147,6 +153,32 @@ func main() {
 			}
 			out.OK(req.ID, req.Type, nil, nil)
 
+		// Off the request loop: a watcher batch may hold the write lock for a
+		// moment, and searches keep coming meanwhile.
+		case ipc.TypeRenamed, ipc.TypeDeleted:
+			// As for opens: the indexer holds the write lock, and its scan
+			// picks up what's on disk anyway (or the watcher does after it).
+			if indexing.Load() || req.FileID == 0 {
+				out.OK(req.ID, req.Type, nil, nil)
+				continue
+			}
+			go func(req ipc.Request) {
+				var err error
+				if req.Type == ipc.TypeRenamed {
+					err = db.Renamed(req.FileID, req.Name)
+				} else {
+					err = db.Deleted(req.FileID)
+				}
+				if err != nil {
+					// The watcher still catches it, a couple of seconds later.
+					log.Printf("WARN: Couldn't update the search index after a %s; it will catch up from the "+
+						"file watcher shortly. Details: %v", req.Type, err)
+					out.Error(req.ID, req.Type, err.Error())
+					return
+				}
+				out.OK(req.ID, req.Type, nil, nil)
+			}(req)
+
 		case ipc.TypeStatus:
 			indexedAt, _ := db.IndexedAt()
 			count, _ := db.FileCount()
@@ -172,6 +204,8 @@ func main() {
 		case ipc.TypeTrim:
 			contents.Release()
 			pictures.Close()
+			// Drops the decrypted clips and their in-memory index too.
+			clips.Close()
 			db.Trim()
 			memory.Trim()
 
@@ -242,6 +276,11 @@ func main() {
 			}
 			out.OK(req.ID, req.Type, nil, nil)
 
+		// Off the request loop: the first search decrypts every clip.
+		case ipc.TypeClipAdd, ipc.TypeClipSearch, ipc.TypeClipGet, ipc.TypeClipPin, ipc.TypeClipKeywords,
+			ipc.TypeClipDelete, ipc.TypeClipClear, ipc.TypeClipWipe, ipc.TypeClipStatus:
+			go handleClip(out, clips, req)
+
 		case ipc.TypeReindex:
 			if !indexing.CompareAndSwap(false, true) {
 				out.ErrorCode(req.ID, req.Type, ipc.CodeBusy, "indexing is already running")
@@ -299,6 +338,47 @@ func main() {
 	}
 
 	log.Println("Search backend stopping: the app closed its connection.")
+}
+
+// handleClip answers a request about the clipboard history.
+func handleClip(out *ipc.Writer, clips *clipboard.Store, req ipc.Request) {
+	ctx := context.Background()
+	var results, data any
+	var err error
+	switch req.Type {
+	case ipc.TypeClipAdd:
+		if req.Clip == nil {
+			err = errors.New("no clip")
+			break
+		}
+		err = clips.Add(ctx, *req.Clip)
+	case ipc.TypeClipSearch:
+		results, err = clips.Search(ctx, req.Query, req.Limit)
+	case ipc.TypeClipGet:
+		data, err = clips.Get(ctx, req.ClipID)
+	case ipc.TypeClipPin:
+		err = clips.SetPinned(ctx, req.ClipID, req.Pinned)
+	case ipc.TypeClipKeywords:
+		err = clips.SetKeywords(ctx, req.ClipID, req.Keywords)
+	case ipc.TypeClipDelete:
+		err = clips.Delete(ctx, req.ClipID)
+	case ipc.TypeClipClear:
+		err = clips.Clear(ctx)
+	case ipc.TypeClipWipe:
+		err = clips.Wipe()
+	case ipc.TypeClipStatus:
+		data, err = clips.Stats(ctx)
+	}
+	switch {
+	case errors.Is(err, clipboard.ErrNotFound):
+		out.ErrorCode(req.ID, req.Type, ipc.CodeNotFound, err.Error())
+	case err != nil:
+		// Never the clip itself: only what went wrong.
+		log.Printf("WARN: A clipboard history request (%s) failed. Details: %v", req.Type, err)
+		out.Error(req.ID, req.Type, err.Error())
+	default:
+		out.OK(req.ID, req.Type, results, data)
+	}
 }
 
 // exclusions leaves out of the results what the user's settings exclude now:

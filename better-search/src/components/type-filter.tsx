@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { cn } from "@/lib/utils";
 import { fontWeights } from "@/lib/font-weight";
 import type { FileGroup, GroupCount } from "@/lib/file-groups";
@@ -42,7 +45,7 @@ function Pill({ label, count, active, onClick }: { label: string; count: number;
       onClick={onClick}
       className={cn(
         "shrink-0 rounded-lg px-2.5 py-1 text-[11px] leading-3.5 transition-colors duration-80",
-        active ? "bg-white text-black" : "bg-black text-zinc-300 hover:bg-zinc-900"
+        active ? "bg-white text-black" : "bg-black/(--bar-alpha) text-zinc-300 hover:bg-zinc-900"
       )}
       style={{
         fontVariationSettings: fontWeights.semibold,

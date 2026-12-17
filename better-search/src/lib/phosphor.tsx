@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 // Phosphor icons (phosphoricons.com), as their SVG files in src/assets/icons:
 // only the icons this app uses, in only the weights it uses. Phosphor's React
 // package ships all six weights of every icon it's asked for, which made it a
@@ -103,9 +106,14 @@ export const LinkIcon = icon("link");
 export const LockSimpleIcon = icon("lock-simple");
 export const MagnifyingGlassIcon = icon("magnifying-glass");
 export const MinusIcon = icon("minus");
+export const PencilSimpleIcon = icon("pencil-simple");
 export const PlusIcon = icon("plus");
 export const PowerIcon = icon("power");
+// Not Phosphor's own: drawn on its 256 grid with its regular stroke (16), for
+// the clipboard history's pins and keywords.
+export const PushPinIcon = icon("push-pin");
 export const ShieldCheckIcon = icon("shield-check");
+export const TagIcon = icon("tag");
 export const TerminalIcon = icon("terminal");
 export const TrashIcon = icon("trash");
 export const XIcon = icon("x");

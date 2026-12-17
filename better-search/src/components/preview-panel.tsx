@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { cn } from "@/lib/utils";
 import type { SearchResult } from "@/lib/backend";
@@ -147,7 +150,7 @@ export function PreviewPanel({ result, size, thumbSize, className, style }: Prev
     <div className={cn("shrink-0", className)} style={{ width: size, height: size }}>
       <div
         className={cn(
-          "h-full w-full overflow-hidden rounded-xl bg-black text-white transition-opacity duration-150",
+          "h-full w-full overflow-hidden rounded-xl bg-black/(--bar-alpha) text-white transition-opacity duration-150",
           visible ? "opacity-100" : "opacity-0"
         )}
         style={style}

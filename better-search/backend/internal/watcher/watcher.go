@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 // Package watcher keeps the index up to date between full indexes. Windows
 // tells it which files were created, changed, renamed or deleted
 // (ReadDirectoryChangesW), so nothing polls: it sleeps until a change comes

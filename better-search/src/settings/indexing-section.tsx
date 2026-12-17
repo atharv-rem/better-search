@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -171,7 +174,7 @@ export function IndexingSection({ settings, save }: { settings: Settings; save: 
 
   return (
     <>
-      <StorageCard drives={included} index={indexLine} refreshKey={status?.indexed_at ?? 0} indexing={rebuild.kind === "indexing"} />
+      <StorageCard drives={included} index={indexLine} refreshKey={status ? status.indexed_at : null} indexing={rebuild.kind === "indexing"} />
 
       <Card title="Index" aside={status && status.indexed_at > 0 ? `Built ${timeAgo(status.indexed_at)}` : null}>
         <Row
@@ -538,7 +541,7 @@ export function ImageIndexing({ settings, save }: { settings: Settings; save: Sa
   const description = !enabled
     ? stored?.exists
       ? `Off: images aren't read or shown in results. Their text is kept (${fileSize(stored.bytes)}) until you delete it.`
-      : `Reads the words in screenshots and photos with Windows' text recognition, so a search starting with ${settings.search.content_trigger} finds them.`
+      : `Reads the words in screenshots and photos with Windows' text recognition, so a search in Inside files finds them.`
     : progress?.running
       ? progress.total > 0
         ? `Reading images… ${progress.done.toLocaleString()} of ${progress.total.toLocaleString()}`

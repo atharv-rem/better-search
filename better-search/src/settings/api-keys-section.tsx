@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { type ClipboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -13,6 +16,9 @@ import type { Settings } from "@/lib/settings";
 import { describeUsage, PROVIDERS, useApiKeys, useUsage, type KeyStatus, type ProviderId } from "@/lib/web-search";
 import { AI_KEY_PROVIDERS, AI_PROVIDERS, useAiKeys, useAiModels, type AiProvider, type AiProviderId } from "@/lib/ai";
 import { ActionButton, Group, Row, Select, Switch } from "@/settings/controls";
+import { ChatGptCard } from "@/settings/chatgpt-card";
+import { OpenRouterCard } from "@/settings/openrouter-card";
+import { useChatGpt } from "@/lib/chatgpt";
 import { shortcutPill } from "@/lib/surface-classes";
 import { keepOpenFor } from "@/settings/keep-open";
 import { cn } from "@/lib/utils";
@@ -42,7 +48,7 @@ export function ApiKeysSection({ settings, save }: { settings: Settings; save: S
       >
         <Row
           label="Web results"
-          description="Where a search that starts with / shows its results."
+          description="Where a search in Web shows its results."
           error={providerError}
         >
           <Select
@@ -93,13 +99,17 @@ function AiBadge({ provider }: { provider: Pick<AiProvider, "logo"> & { mono?: b
   );
 }
 
-/** Which AI answers questions typed after "?", with which model, and the
+/** Which AI answers questions asked in Ask AI, with which model, and the
  *  keys for the providers that need one. */
 function AiSection({ settings, save, webProvider }: { settings: Settings; save: Save; webProvider: string | null }) {
-  const { keys, save: saveKey, remove } = useAiKeys();
+  const { keys, save: saveKey, remove, saved: keySaved } = useAiKeys();
+  const chatGpt = useChatGpt();
+  const chatGptReady = chatGpt.status?.account?.plan === true;
   const [error, setError] = useState<string | null>(null);
   const { ai } = settings;
-  const usable = AI_PROVIDERS.filter((p) => p.local || keys?.some((k) => k.provider === p.id && k.hint));
+  const usable = AI_PROVIDERS.filter((p) =>
+    "signIn" in p ? chatGptReady : p.local || keys?.some((k) => k.provider === p.id && k.hint)
+  );
   const chosen = usable.find((p) => p.id === ai.provider) ?? null;
   const models = useAiModels(chosen?.id ?? null, chosen !== null);
   const savedModel = chosen ? (ai.models[chosen.id] ?? "") : "";
@@ -125,6 +135,15 @@ function AiSection({ settings, save, webProvider }: { settings: Settings; save: 
 
   return (
     <>
+      <ChatGptCard chatGpt={chatGpt} onPlanReady={() => setAi({ provider: "chatgpt" })} />
+      <OpenRouterCard
+        hint={keys ? (keys.find((k) => k.provider === "openrouter")?.hint ?? null) : undefined}
+        onSignedIn={(status) => {
+          keySaved(status);
+          setAi({ provider: "openrouter" });
+        }}
+        onRemove={() => remove("openrouter")}
+      />
       <Group>
         <Row label="Answers from" description="The AI that answers your questions." error={error}>
           <Select
@@ -149,7 +168,9 @@ function AiSection({ settings, save, webProvider }: { settings: Settings; save: 
                     ? `Default uses ${chosen.model}.`
                     : chosen.id === "openrouter"
                       ? "Default uses the first free model OpenRouter lists."
-                      : `Default uses the first model ${chosen.name} has.`
+                      : chosen.id === "chatgpt"
+                        ? "Default uses the first model your ChatGPT plan offers."
+                        : `Default uses the first model ${chosen.name} has.`
             }
           >
             <Select label="Model" value={savedModel} options={modelOptions} onChange={saveModel} alwaysBelow />

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -17,6 +20,30 @@ export interface SearchResult {
   open_count: number;
   /** An app's id in the Apps folder (snap.rs `InstalledApp`). */
   app_id?: string;
+}
+
+/** One copy in the clipboard history (backend's internal/clipboard). */
+export interface ClipItem {
+  id: number;
+  /** "files": files copied in Explorer, `preview` their paths one per line. */
+  kind: "text" | "files";
+  /** The start of the text, on one line for text. */
+  preview: string;
+  /** The user's own words for it, searched with its text. */
+  keywords: string;
+  pinned: boolean;
+  /** Unix ms. */
+  created: number;
+  used: number;
+  chars: number;
+  lines: number;
+}
+
+export interface ClipStats {
+  exists: boolean;
+  clips: number;
+  pinned: number;
+  bytes: number;
 }
 
 export type StorageKindId = "apps" | "documents" | "images" | "videos" | "audio" | "code" | "archives" | "system" | "other";
@@ -149,11 +176,51 @@ export const backend = {
     await request("open", { file_id: fileId });
   },
 
+  /** Tells the index about a rename this app made, so the next search has
+   *  the new name without waiting for the file watcher. */
+  async renamed(fileId: number, name: string): Promise<void> {
+    await request("renamed", { file_id: fileId, name });
+  },
+
+  /** Tells the index about a file or folder this app sent to the Recycle
+   *  Bin, as `renamed` does. */
+  async deleted(fileId: number): Promise<void> {
+    await request("deleted", { file_id: fileId });
+  },
+
   /** Starts a full index. Windows shows the UAC prompt; resolves once the
    *  user has accepted, rejects with code "admin_denied" if they decline, or
    *  "disk_full" (before asking) if the index's drive is short of space. */
   async reindex(): Promise<void> {
     await request("reindex");
+  },
+
+  /** The clipboard history matching every word of `query` (all of it when
+   *  empty): pinned clips first, then the most recently copied. */
+  async clips(query: string, limit = 100): Promise<ClipItem[]> {
+    const msg = await request("clip_search", { query, limit });
+    return (msg.results as ClipItem[]) ?? [];
+  },
+
+  async pinClip(id: number, pinned: boolean): Promise<void> {
+    await request("clip_pin", { clip_id: id, pinned });
+  },
+
+  async setClipKeywords(id: number, keywords: string): Promise<void> {
+    await request("clip_keywords", { clip_id: id, keywords });
+  },
+
+  async deleteClip(id: number): Promise<void> {
+    await request("clip_delete", { clip_id: id });
+  },
+
+  /** Deletes every clip but the pinned ones. */
+  async clearClips(): Promise<void> {
+    await request("clip_clear");
+  },
+
+  async clipStats(): Promise<ClipStats> {
+    return (await request("clip_status")).data as ClipStats;
   },
 
   onEvent(fn: (e: BackendEvent) => void): () => void {

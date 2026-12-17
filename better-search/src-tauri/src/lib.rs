@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 use std::{collections::HashMap, sync::Mutex};
 
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -10,10 +13,16 @@ use tauri_plugin_shell::{
 };
 
 mod ai;
+mod attachments;
 mod calc;
+mod clipboard;
+mod chatgpt;
 mod docx;
+mod file_actions;
 mod images;
 mod logs;
+mod loopback;
+mod openrouter;
 mod recent;
 mod settings;
 mod snap;
@@ -493,7 +502,7 @@ fn open_search(app: &AppHandle, mode: Mode) {
     });
 }
 
-fn hide_search(window: &WebviewWindow) {
+pub(crate) fn hide_search(window: &WebviewWindow) {
     let _ = window.hide();
     let app = window.app_handle();
     // Before it's suspended: the page frees the previews it won't show again.
@@ -693,6 +702,25 @@ fn resize_window(window: WebviewWindow, width: u32, height: u32, bar_top: i32, b
 #[tauri::command]
 fn hide_window(window: WebviewWindow) {
     hide_search(&window);
+}
+
+/// Whether the primary mouse button is held down, anywhere on screen. When
+/// the search window loses focus to a press in another app, that press may be
+/// the start of dragging a file onto it (Explorer), so the page keeps the
+/// window up until the button is let go.
+#[tauri::command]
+fn primary_button_down() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+        // GetAsyncKeyState reads the physical buttons: with them swapped,
+        // the primary one is the right.
+        let primary = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        (unsafe { GetAsyncKeyState(primary.0 as i32) } as u16 & 0x8000) != 0
+    }
+    #[cfg(not(windows))]
+    false
 }
 
 /// The page calls this once it has loaded and mounted. Only then is the
@@ -910,9 +938,12 @@ fn memory_usage() -> u64 {
     app_processes().into_iter().map(private_working_set).sum()
 }
 
-/// This process and every descendant (the WebView2 processes and the
-/// sidecars), from one snapshot of the system's process list: just ids and
-/// parents, where a full process listing reads every process's details.
+/// This process and its own descendants (the WebView2 processes and the
+/// sidecars), from one snapshot of the system's process list: just ids,
+/// parents and names, where a full process listing reads every process's
+/// details. What the app starts for the user is its descendant too (a browser
+/// opened for a web search, an app or file opened from the results) but not
+/// part of it: it's neither counted nor trimmed.
 #[cfg(windows)]
 fn app_processes() -> Vec<u32> {
     use windows::Win32::Foundation::CloseHandle;
@@ -921,7 +952,7 @@ fn app_processes() -> Vec<u32> {
     };
 
     let mut family = vec![std::process::id()];
-    let mut links = Vec::new(); // (process, parent)
+    let mut links = Vec::new(); // (process, parent, is one of the app's own)
     unsafe {
         let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
             return family;
@@ -929,7 +960,9 @@ fn app_processes() -> Vec<u32> {
         let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
         while more {
-            links.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            links.push((entry.th32ProcessID, entry.th32ParentProcessID, is_app_exe(&name)));
             more = Process32NextW(snapshot, &mut entry).is_ok();
         }
         let _ = CloseHandle(snapshot);
@@ -938,13 +971,21 @@ fn app_processes() -> Vec<u32> {
     while i < family.len() {
         let pid = family[i];
         i += 1;
-        for &(child, parent) in &links {
-            if parent == pid && !family.contains(&child) {
+        for &(child, parent, own) in &links {
+            if own && parent == pid && !family.contains(&child) {
                 family.push(child);
             }
         }
     }
     family
+}
+
+/// The app's own programs by file name: its sidecars (better-search-helper,
+/// -watcher, -indexer) and the WebView2 processes that draw its windows.
+#[cfg(windows)]
+fn is_app_exe(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with("better-search") || name == "msedgewebview2.exe"
 }
 
 /// Moves the app's pages out of RAM while all its windows are hidden: the
@@ -1095,6 +1136,12 @@ fn shell_icon_png(path: &str) -> Option<Vec<u8>> {
         let _ = DestroyIcon(info.hIcon);
         png
     };
+
+    // One at a time: SHGetFileInfoW on several threads at once returns no
+    // icon for most of them (the settings page's browsers, all loaded
+    // together, came back as globes but Aside's), and the page keeps a miss.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
 
     unsafe {
         // SHGetFileInfoW needs COM, and this is a blocking-pool thread.
@@ -1643,11 +1690,14 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             resize_window,
             hide_window,
+            primary_button_down,
             search_ready,
             backend_request,
             search_state,
             open_result,
             open_app,
+            file_actions::rename_result,
+            file_actions::delete_result,
             open_url,
             list_browsers,
             file_icon,
@@ -1685,6 +1735,17 @@ pub fn run() {
             ai::ai_models,
             ai::ask_ai,
             ai::stop_ai,
+            attachments::clipboard_files,
+            attachments::save_pasted_image,
+            clipboard::clipboard_paste,
+            chatgpt::chatgpt_status,
+            chatgpt::chatgpt_sign_in,
+            chatgpt::chatgpt_cancel_sign_in,
+            chatgpt::chatgpt_sign_out,
+            chatgpt::chatgpt_welcomed,
+            openrouter::openrouter_sign_in,
+            openrouter::openrouter_cancel_sign_in,
+            openrouter::openrouter_key_page,
             recent::add_recent_search,
             recent::clear_recent_searches,
             calc::calculate,
@@ -1708,9 +1769,11 @@ pub fn run() {
             if first_run || preview {
                 open_onboarding(app.handle());
             }
+            storage::secure_moved_index(app.handle());
             start_watcher(app.handle());
             start_backend(app.handle());
             images::schedule(app.handle());
+            clipboard::start(app.handle());
             if updates_configured(app.config()) {
                 start_update_checks(app.handle());
             }
@@ -1776,5 +1839,18 @@ mod tests {
         block_on(file_thumbnail(path.clone(), 256));
         // Still a placeholder: nothing above downloaded it.
         assert!(is_cloud_only(&path), "{path} was downloaded");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod process_tests {
+    #[test]
+    fn only_the_apps_own_programs_count() {
+        for own in ["better-search.exe", "better-search-helper.exe", "Better-Search-Watcher.exe", "msedgewebview2.exe"] {
+            assert!(super::is_app_exe(own), "{own}");
+        }
+        for other in ["zen.exe", "msedge.exe", "notepad.exe", "firefox.exe"] {
+            assert!(!super::is_app_exe(other), "{other}");
+        }
     }
 }

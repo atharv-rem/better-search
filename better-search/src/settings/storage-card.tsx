@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { backend, BackendError, type StorageKind, type StorageKindId } from "@/lib/backend";
 import { FileNavIcon, KIND_ICONS, RefreshNavIcon, type NavIconProps } from "@/lib/nav-icons";
@@ -240,8 +243,9 @@ export function StorageCard({
   drives: Drive[];
   /** The index's state, shown under the bar. */
   index: IndexLine;
-  /** Changes when the index has been rebuilt, to add up again. */
-  refreshKey: number;
+  /** Changes when the index has been rebuilt, to add up again; null until
+   *  the index's state is known, so the page doesn't add up twice on opening. */
+  refreshKey: number | null;
   indexing: boolean;
 }) {
   const [kinds, setKinds] = useState<StorageKind[] | null>(null);
@@ -249,8 +253,10 @@ export function StorageCard({
   const [error, setError] = useState<string | null>(null);
   const [footprint, setFootprint] = useState<Footprint | null>(null);
   const [hover, setHover] = useState<SegmentId | null>(null);
-  // The bar sweeps in from the left once sizes arrive.
+  // The bar sweeps in from the left once per scan, when its sizes are in.
   const [filled, setFilled] = useState(0);
+  const [sweep, setSweep] = useState(0);
+  const swept = useRef(0);
 
   const capacity = drives.reduce((n, d) => n + d.total_bytes, 0);
   const used = drives.reduce((n, d) => n + d.total_bytes - d.free_bytes, 0);
@@ -258,14 +264,12 @@ export function StorageCard({
   const scan = useCallback(() => {
     setLoading(true);
     setError(null);
-    appFootprint()
-      .then(setFootprint)
-      .catch(() => setFootprint(null));
-    backend
-      .storage()
-      .then((k) => {
+    // Both together: one arriving after the other would change the bar mid-sweep.
+    Promise.all([appFootprint().catch(() => null), backend.storage()])
+      .then(([fp, k]) => {
+        setFootprint(fp);
         setKinds(k);
-        setFilled(0);
+        setSweep((n) => n + 1);
       })
       .catch((err) => {
         if (!(err instanceof BackendError && err.code === "busy")) setError(err instanceof Error ? err.message : String(err));
@@ -274,7 +278,7 @@ export function StorageCard({
   }, []);
 
   useEffect(() => {
-    if (!indexing) scan();
+    if (!indexing && refreshKey !== null) scan();
   }, [scan, refreshKey, indexing]);
 
   const segs = useMemo(
@@ -282,21 +286,31 @@ export function StorageCard({
     [kinds, footprint, used, capacity],
   );
   const total = segs?.[segs.length - 1].end ?? 0;
+  const totalRef = useRef(total);
+  totalRef.current = total;
+  const ready = segs !== null;
 
+  // Once per scan: sizes changing afterwards (the drives' free space moves as
+  // files are written) redraw the bar in place rather than sweeping again.
   useEffect(() => {
-    if (!segs) return;
+    if (!ready || sweep === swept.current) return;
+    swept.current = sweep;
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return setFilled(1);
     const start = performance.now();
     let raf = 0;
     const step = (now: number) => {
       const t = Math.min(1, (now - start) / 900);
-      setFilled((1 - (1 - t) ** 3) * Math.max(total, 0.001));
+      setFilled((1 - (1 - t) ** 3) * Math.max(totalRef.current, 0.001));
       if (t < 1) raf = requestAnimationFrame(step);
       else setFilled(1);
     };
+    setFilled(0);
     raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [segs, total]);
+    return () => {
+      cancelAnimationFrame(raf);
+      setFilled(1);
+    };
+  }, [ready, sweep]);
 
   const hovered = segs?.find((s) => s.id === hover);
   const appSeg = segs?.find((s) => s.id === "app");

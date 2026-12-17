@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 // The app's logo and wordmark, inlined so they draw with the page instead of
 // arriving later as separate image requests.
 import type { SVGProps } from "react";

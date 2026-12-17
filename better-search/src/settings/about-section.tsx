@@ -1,11 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { useEffect, useState, type ComponentType } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowOutNavIcon, LockNavIcon, RefreshNavIcon, StopwatchNavIcon } from "@/lib/nav-icons";
 import { ActionButton, Group, Row } from "@/settings/controls";
 import { Logo, Wordmark } from "@/lib/brand";
+import githubSvg from "@/assets/logos/github.svg?raw";
+import xSvg from "@/assets/logos/x.svg?raw";
 
 const REPO = "https://github.com/atharv-rem/better-search";
+const LICENSE_URL = `${REPO}/blob/main/LICENSE`;
+const NOTICE_URL = `${REPO}/blob/main/NOTICE`;
+
+/** Your X (Twitter) profile, linked from the author row. */
+const X_HANDLE = "@atharv_rem";
+const X_URL = "https://x.com/atharv_rem";
+
+function openUrl(url: string) {
+  invoke("open_url", { url }).catch(() => {});
+}
+
+/** A company's logo, inline so it takes the button's text colour. */
+function BrandLogo({ svg, className }: { svg: string; className?: string }) {
+  const inner = svg.slice(svg.indexOf(">") + 1, svg.lastIndexOf("</svg>")).replace(/<title>[^<]*<\/title>/, "");
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd" aria-hidden="true" className={className} dangerouslySetInnerHTML={{ __html: inner }} />
+  );
+}
+
+const legalLink =
+  "rounded-sm underline decoration-white/20 underline-offset-[3px] transition-colors hover:text-white hover:decoration-white/60 outline-none focus-visible:ring-2 focus-visible:ring-white/50";
+
+/** A link in the footer, as a small pill that opens in the browser. */
+function FooterLink({ url, label }: { url: string; label: string }) {
+  return (
+    <button
+      type="button"
+      onClick={() => openUrl(url)}
+      className="group flex h-6 items-center gap-1 rounded-full bg-white/[0.04] pr-2 pl-2.5 text-[11px] leading-none text-zinc-300 ring-1 ring-white/[0.07] transition-colors outline-none hover:bg-white/[0.08] hover:text-white focus-visible:ring-2 focus-visible:ring-white/50"
+    >
+      {label}
+      <ArrowOutNavIcon size={11} className="text-zinc-500 transition-colors group-hover:text-zinc-200" />
+    </button>
+  );
+}
 
 const POINTS: { icon: ComponentType<{ size?: number }>; title: string; text: string }[] = [
   { icon: StopwatchNavIcon, title: "Instant", text: "Results appear while you type, from every drive." },
@@ -71,12 +111,46 @@ export function AboutSection() {
           label="Atharv Remeshan"
           description="Designs, builds and maintains Better Search."
         >
-          <ActionButton onClick={() => invoke("open_url", { url: REPO }).catch(() => {})}>
-            <ArrowOutNavIcon size={14} />
-            GitHub
-          </ActionButton>
+          <div className="flex gap-1.5">
+            <ActionButton onClick={() => openUrl(X_URL)} aria-label={`${X_HANDLE} on X`}>
+              <BrandLogo svg={xSvg} className="size-3" />
+              {X_HANDLE}
+            </ActionButton>
+            <ActionButton onClick={() => openUrl(REPO)}>
+              <BrandLogo svg={githubSvg} className="size-3.5" />
+              GitHub
+            </ActionButton>
+          </div>
         </Row>
       </Group>
+
+      {/* GPL-3.0's Appropriate Legal Notices (copyright, no warranty, the right to
+          share it, where to read the license) and the credit NOTICE requires every
+          version to keep. */}
+      <footer className="flex w-full flex-col overflow-hidden rounded-xl bg-linear-to-b from-[#101010] to-[#0a0a0a] shadow-[inset_0_1px_0_rgb(255_255_255/0.05)] ring-1 ring-white/[0.07]">
+        <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="text-[12px] leading-4 font-medium whitespace-nowrap text-zinc-100">Originally created by Atharv Remeshan</span>
+            <span className="text-[11px] leading-4 text-zinc-500">© 2026 Atharv Remeshan</span>
+          </div>
+          <div className="flex shrink-0 items-center">
+            <FooterLink url={REPO} label="github.com/atharv-rem/better-search" />
+          </div>
+        </div>
+        <div className="h-px bg-linear-to-r from-transparent via-white/[0.08] to-transparent" />
+        <div className="flex items-center justify-between gap-4 px-4 py-2.5 text-[11px] leading-4">
+          <span className="text-zinc-500">Free software: you can share and change it under GPL-3.0. No warranty.</span>
+          <span className="flex shrink-0 items-center gap-2 text-zinc-400">
+            <button type="button" onClick={() => openUrl(LICENSE_URL)} className={legalLink}>
+              License
+            </button>
+            <span aria-hidden="true" className="size-0.5 rounded-full bg-zinc-600" />
+            <button type="button" onClick={() => openUrl(NOTICE_URL)} className={legalLink}>
+              Notice
+            </button>
+          </span>
+        </div>
+      </footer>
     </>
   );
 }

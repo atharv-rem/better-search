@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 package database
 
 import (
@@ -154,5 +157,64 @@ func TestChildDirsUsesFolderIndex(t *testing.T) {
 	}
 	if len(kids) != 1 || kids[0].ID != 51 {
 		t.Fatalf("ChildDirs(52) = %+v, want only window1 (51)", kids)
+	}
+}
+
+// The app's own rename shows in the next search, and takes the place of a
+// stale row the index still had under the new name.
+func TestRenamed(t *testing.T) {
+	db := openTest(t)
+	load(t, db, []File{
+		{ID: 5, Name: "C:", IsDir: true},
+		{ID: 20, ParentID: 5, Name: "Docs", IsDir: true},
+		{ID: 30, ParentID: 20, Name: "resume.pdf"},
+		{ID: 31, ParentID: 20, Name: "cv_final.pdf"}, // gone from disk, not yet from the index
+	})
+	if err := db.Renamed(30, "cv_final.pdf"); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(t, db, "resume"); len(got) != 0 {
+		t.Fatalf("old name still found: %v", got)
+	}
+	if got := names(t, db, "cv_final"); len(got) != 1 || got[0] != "cv_final.pdf" {
+		t.Fatalf("new name: %v", got)
+	}
+	paths, err := db.PathsByID(context.Background(), []int64{30, 31})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paths[30] != `C:\Docs\cv_final.pdf` || paths[31] != "" {
+		t.Fatalf("paths = %v", paths)
+	}
+	// Only the case changed.
+	if err := db.Renamed(30, "CV_final.pdf"); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(t, db, "cv_final"); len(got) != 1 || got[0] != "CV_final.pdf" {
+		t.Fatalf("case-only rename: %v", got)
+	}
+}
+
+// The app's own delete takes a folder's contents with it.
+func TestDeleted(t *testing.T) {
+	db := openTest(t)
+	load(t, db, []File{
+		{ID: 5, Name: "C:", IsDir: true},
+		{ID: 20, ParentID: 5, Name: "Old project", IsDir: true},
+		{ID: 30, ParentID: 20, Name: "notes.txt"},
+		{ID: 40, ParentID: 5, Name: "keep.txt"},
+	})
+	if err := db.Deleted(20); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(t, db, "notes"); len(got) != 0 {
+		t.Fatalf("contents left behind: %v", got)
+	}
+	if got := names(t, db, "keep"); len(got) != 1 {
+		t.Fatalf("other file lost: %v", got)
+	}
+	// Already gone (the watcher got there first): nothing to do.
+	if err := db.Deleted(20); err != nil {
+		t.Fatal(err)
 	}
 }

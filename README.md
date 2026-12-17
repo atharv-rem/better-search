@@ -9,23 +9,28 @@ Better Search reads your drives' file list once and keeps it up to date in the b
 ### File search
 
 - **Every drive, instantly.** Finds any file or folder on your NTFS drives by any part of its name. Several words narrow the search (`invoice 2024`).
-- **Inside files.** Start with `\` to find files by the words in them, like `\ tax notes`. It asks Windows Search, which already indexes your documents' contents, so it adds no index of its own and nothing leaves your computer. Choose which folders Windows indexes from settings; you can change the symbol there too.
+- **Inside files.** Choose **Inside files** under the search bar to find files by the words in them, like `tax notes`. It asks Windows Search, which already indexes your documents' contents, so it adds no index of its own and nothing leaves your computer. Choose which folders Windows indexes from settings.
 - **Text in images.** Optionally, Better Search reads the words in your screenshots and photos with Windows' own text recognition, so a content search finds them too. A new screenshot is searchable by its words within seconds. Turn it on during setup or later in settings, pick the folders, and delete what it stored at any time. It's kept apart from the file index.
 - **Apps too.** Lists your Start menu apps alongside your files.
 - **Smart ranking.** Exact names come first, then apps, shortcuts and folders. Files you open often rise to the top.
 - **File type filters.** Press **Tab** to narrow results to folders, documents, images, videos, audio, code, archives or apps.
 - **Previews.** See the highlighted result above the search bar: photos, video frames, PDF and Office pages, text and code files, and Word documents even without Office installed.
 - **Open or reveal.** **Enter** opens a result and **Ctrl+Enter** shows it in Explorer. You can swap the two in settings.
+- **Clipboard history.** The Clipboard pill under the bar (or Ctrl + Shift + V) lists what you copied, text and files, newest first. Type to search it, Enter pastes into the app you were in, Ctrl + C only copies. Pin clips to keep them on top (Ctrl + P) and give them your own keywords to find them by (Ctrl + K). It's kept on your PC, encrypted for your Windows account, and anything a password manager marks as private is never kept.
 - **Recent searches.** Your last searches are listed under the empty search box. You can turn this off, which also forgets the ones already kept.
 
 ### Typed in the search bar
 
 - **Calculator.** Start or end with `=` to work something out, like `=12*4`. It handles exact decimals, units and percentages offline. **Enter** copies the answer.
 - **Websites.** Type an address, like `github.com`, to open it in your browser.
-- **Web search.** Start with `/` to search the web. You can change the symbol in settings.
+- **Web search.** Choose **Web** under the search bar (or press **Tab**) to search the web.
   - Searches open in your choice of Google, Bing, DuckDuckGo, Brave or a custom search URL, or go straight to Google AI Mode, ChatGPT, Claude or Perplexity as a question.
-  - Pick the browser they open in. **Tab** switches browsers right in the search.
+  - Pick the browser they open in. **Ctrl+Tab** switches browsers right in the search.
   - Bring your own API key for Exa, Firecrawl, TinyFish or Context.dev to see web results right in the search window. Your keys are kept in Windows Credential Manager, and the settings page shows each key's usage.
+- **Ask AI.** Choose **Ask AI** under the search bar to ask a question; the answer streams in under the bar, and can cite web results.
+  - Use your ChatGPT Plus or Pro plan: choose **Continue with ChatGPT** in settings, with no API key. Manage what Better Search uses of your plan in ChatGPT's usage settings.
+  - With ChatGPT, attach PDFs, images or text files to a question: drop them on the window, use **Attach file**, or paste them with **Ctrl+V**, files copied in Explorer and screenshots alike.
+  - Or bring your own key for Google AI Studio, Groq, OpenRouter, GitHub Models, OpenAI, Claude, DeepSeek or Perplexity, or use a model on your PC with Ollama or LM Studio.
 
 ### Snap mode
 
@@ -94,7 +99,7 @@ Better Search is a [Tauri](https://tauri.app) app: a Rust shell with a React int
 
 ## Privacy
 
-Everything stays on your computer except web search, which only runs once you add your own API key. See the [privacy policy](PRIVACY.md).
+Everything stays on your computer except web search and AI answers, which only run once you add your own API key or sign in with ChatGPT. See the [privacy policy](PRIVACY.md).
 
 ## Performance
 
@@ -107,3 +112,9 @@ Measured on a release build with an index of 213,000 files:
 | Alt+S until the window shows | about 30 ms |
 | Typing until results show | 120–170 ms, including a deliberate 100 ms pause while you type |
 | Full index of a drive (2 million file records) | about 10 seconds |
+
+## License
+
+[GPL-3.0](LICENSE), with the additional terms in [NOTICE](NOTICE). You can use, study, change and share Better Search, but anything you share that is based on it must also be GPL-3.0 with its full source. Forks must keep the credit to Atharv Remeshan, and they can't use the Better Search name or logo, which the license doesn't cover. Releases up to v0.7.0 were MIT and stay MIT.
+
+The bundled provider logos keep their own licenses ([lobe-icons](better-search/src/assets/logos/LOBE-ICONS-LICENSE.txt)); the ChatGPT logo is OpenAI's, used as its Sign in with ChatGPT guidelines allow.

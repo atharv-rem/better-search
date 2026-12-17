@@ -13,6 +13,7 @@
     "core:window:allow-set-focus",
     "core:webview:allow-set-webview-zoom",
     "opener:default",
+    "dialog:allow-open",
     "drag:default"
   ]
 }

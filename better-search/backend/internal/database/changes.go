@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 package database
 
 import (
@@ -275,6 +278,48 @@ func (c *Changes) DeleteTree(id int64) error {
 			SELECT ? UNION SELECT f.id FROM files f JOIN sub ON f.parent_id = sub.id)
 		DELETE FROM files WHERE id IN (SELECT id FROM sub)`, id)
 	return err
+}
+
+// Renamed records a rename the app made itself (a result's rename button),
+// so the next search has the new name without waiting for the watcher, which
+// sees it too a moment later and finds nothing left to change. A rename in
+// place keeps the file's MFT record, and so its id. A row already under the
+// new name in the same folder is stale (the rename would have failed if the
+// name were taken on disk), so it goes.
+func (d *DB) Renamed(id int64, name string) error {
+	return d.change(func(c *Changes) error {
+		var stale int64
+		err := c.queryRow(`SELECT s.id FROM files f JOIN files s ON s.parent_id = f.parent_id
+			WHERE f.id = ? AND s.name = ? AND s.id != f.id`, id, name).Scan(&stale)
+		if err == nil {
+			if err := c.DeleteTree(stale); err != nil {
+				return err
+			}
+		} else if err != sql.ErrNoRows {
+			return err
+		}
+		_, err = c.exec(`UPDATE files SET name = ? WHERE id = ?`, name, id)
+		return err
+	})
+}
+
+// Deleted removes a file or folder the app sent to the Recycle Bin itself,
+// with everything inside it, ahead of the watcher, as Renamed does.
+func (d *DB) Deleted(id int64) error {
+	return d.change(func(c *Changes) error { return c.DeleteTree(id) })
+}
+
+// change runs f in one write transaction.
+func (d *DB) change(f func(*Changes) error) error {
+	c, err := d.BeginChanges()
+	if err != nil {
+		return err
+	}
+	if err := f(c); err != nil {
+		c.Rollback()
+		return err
+	}
+	return c.Commit()
 }
 
 func (c *Changes) Commit() error { return c.tx.Commit() }

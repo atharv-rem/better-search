@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 // The Update page's figure: an isometric hairline drawing (after the iso-glow
 // skill) of the release server sending an update down a wire to this computer.
 // It follows the real update state; only what is live takes the red accent.

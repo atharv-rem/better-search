@@ -1,10 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowSquareOutIcon, CaretDownIcon, CheckIcon, ClockCounterClockwiseIcon } from "@/lib/phosphor";
-import { GearNavIcon, RamNavIcon } from "@/lib/nav-icons";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { ArrowSquareOutIcon, CaretDownIcon, CheckIcon, ClockCounterClockwiseIcon, PlusIcon } from "@/lib/phosphor";
+import { GearNavIcon, RamNavIcon, XNavIcon } from "@/lib/window-icons";
+import { nestedRadius, useShape } from "@/lib/shape-context";
 import { GlobalSearchIcon } from "@/components/global-search-icon";
 import { TimeIcon } from "@/components/stat-icons";
 import { BrowserIcon, DEFAULT_BROWSER, type BrowserOption } from "@/components/browser-icon";
@@ -18,21 +23,36 @@ import { Button } from "@/components/ui/button";
 import { SearchBox } from "@/components/search-box";
 import { PreviewPanel } from "@/components/preview-panel";
 import { trimPreviews } from "@/lib/preview";
-import { SearchResults } from "@/components/search-results";
+import { ROW_ACTIONS, SearchResults, type RowAction } from "@/components/search-results";
 import { WebResults } from "@/components/web-results";
 import { StreamedReply } from "@/components/streamed-reply";
 import { TypeFilter } from "@/components/type-filter";
+import { ModePills, SEARCH_MODES, type SearchMode } from "@/components/mode-pills";
+import { FALLBACK_BELOW, FALLBACKS, FallbackRows, type Fallback } from "@/components/fallback-rows";
+import { ClipboardList, type ClipAction } from "@/components/clipboard-list";
 import { SnapHeader, WindowList } from "@/components/snap-picker";
 import { useSnap } from "@/hooks/use-snap";
 import { countGroups, groupOf, type FileGroup } from "@/lib/file-groups";
 import { appsMatching, installedApps, type InstalledApp } from "@/lib/snap";
 import { cn } from "@/lib/utils";
+import { iconOfName } from "@/lib/file-icons";
 import { usePendingUpdate } from "@/lib/update";
 import { panelShadow, shortcutPill } from "@/lib/surface-classes";
-import { backend, BackendError, type IndexProgress, type SearchResult } from "@/lib/backend";
-import { DEFAULT_SETTINGS, saveSettings, useSettings, webSearchLabel, webSearchUrl, type Settings } from "@/lib/settings";
-import { providerOf, webSearch, type WebResult } from "@/lib/web-search";
-import { aiProviderOf, askAi, stopAi, type AiProvider, type AiSource } from "@/lib/ai";
+import { backend, BackendError, type ClipItem, type IndexProgress, type SearchResult } from "@/lib/backend";
+import {
+  DEFAULT_SETTINGS,
+  saveSettings,
+  SEARCH_ENGINES,
+  useSettings,
+  webSearchLabel,
+  webSearchUrl,
+  type SearchEngineId,
+  type Settings,
+} from "@/lib/settings";
+import { PROVIDERS, providerOf, webSearch, type KeyStatus, type ProviderId, type WebResult } from "@/lib/web-search";
+import { ENGINE_LOGOS } from "@/lib/engine-logos";
+import { aiProviderOf, askAi, ATTACHABLE, stopAi, type AiProvider, type AiSource } from "@/lib/ai";
+import { CHATGPT_USAGE_URL } from "@/lib/chatgpt";
 
 type IndexState =
   | { kind: "checking" }
@@ -58,14 +78,24 @@ type AiState = {
   phase: "reading" | "streaming" | "done" | "error";
   answer: string;
   sources: AiSource[];
+  /** The paths of the files sent with the question. */
+  files: string[];
   /** Why there's no answer, for "error". */
   message?: string;
 };
 
 const SEARCH_DEBOUNCE_MS = 100;
+// How many clips the Clipboard list shows at first, and adds each time it's
+// scrolled near the end: drawing every row at once took tens of MB.
+const CLIP_PAGE = 25;
+
+/** The name a path ends in, as a file chip shows it. */
+const fileNameOf = (path: string) => path.split(/[\\/]/).pop() || path;
+
+const sameFiles = (a: string[], b: string[]) => a.length === b.length && a.every((f, i) => f === b[i]);
 
 /** Recent searches listed: file searches under the empty search box, web
- *  searches ("/ cats") under the web-search row while only "/" is typed. */
+ *  searches under the web-search row while nothing is typed in Web. */
 const RECENT_SHOWN = 5;
 
 /** The Start menu apps that match `query` above the files, the files'
@@ -91,29 +121,32 @@ function withApps(files: SearchResult[], apps: InstalledApp[], query: string, li
   return [...listed, ...files.filter((f) => !isListedApp(f))].slice(0, limit);
 }
 
-/** "/ cats" searches the web for "cats"; null for an ordinary file search.
- *  `trigger` is the user's web search shortcut ("/" by default). */
-function webQueryOf(query: string, trigger: string) {
-  return query.startsWith(trigger) ? query.slice(trigger.length).trim() : null;
-}
-
-/** "\ tax notes" searches inside files for "tax notes"; null for anything
- *  else. `trigger` is the user's shortcut for it ("\" by default). */
-function contentQueryOf(query: string, trigger: string) {
-  return query.startsWith(trigger) ? query.slice(trigger.length).trim() : null;
-}
-
-/** "? why is the sky blue" asks the AI; null for anything else. `trigger` is
- *  the user's shortcut for it ("?" by default). */
-function aiQueryOf(query: string, trigger: string) {
-  return query.startsWith(trigger) ? query.slice(trigger.length).trim() : null;
-}
-
 /** An AI provider's logo, on the same white tile as the web results ones. */
 function AiBadge({ provider }: { provider: AiProvider }) {
   return (
-    <span className="grid size-4 shrink-0 place-items-center rounded-[4px] bg-white">
+    <span
+      className={cn(
+        "grid size-4 shrink-0 place-items-center rounded-[4px]",
+        "darkTile" in provider ? "bg-black ring-1 ring-white/15" : "bg-white"
+      )}
+    >
       <img src={provider.logo} alt="" className="size-3 object-contain" draggable={false} />
+    </span>
+  );
+}
+
+/** A search engine's or provider's logo, on the same white tile as the web
+ *  results ones. */
+/** An attached file's type icon, as its row in the results shows it. */
+function AttachedIcon({ name }: { name: string }) {
+  const { Icon, color } = iconOfName(name);
+  return <Icon size={12} weight="duotone" color={color} className="shrink-0" />;
+}
+
+function LogoTile({ src }: { src: string }) {
+  return (
+    <span className="grid size-4 shrink-0 place-items-center rounded-[4px] bg-white">
+      <img src={src} alt="" className="size-3 object-contain" draggable={false} />
     </span>
   );
 }
@@ -147,15 +180,16 @@ function urlOf(query: string) {
   return `https://${q}`;
 }
 
-/** Recent web searches are kept as "/cats" whatever the shortcut is, so
- *  changing it doesn't orphan them. */
+/** Recent web searches are kept as "/cats", which marks them apart from the
+ *  file searches in the one list. */
 const RECENT_WEB_PREFIX = "/";
 
 /** Every icon in the web-search row and its browser menu, in pixels. */
 const ROW_ICON_SIZE = 16;
 
-/** Height of one menu item (16px line with py-1), for sizing the window. */
-const BROWSER_ITEM_HEIGHT = 24;
+/** How much of the web-search menu the frame's bottom padding already holds
+ *  (its p-1, border and 4px offset), so the window grows by only the rest. */
+const BROWSER_MENU_OVERLAP = 14;
 
 /** The web-search row (p-3 around a 16px line), above a provider's results. */
 const WEB_ROW_HEIGHT = 40;
@@ -166,7 +200,7 @@ function searchWeb(web: Settings["web"], text: string, browser: string) {
 
 /** The search-time and memory pills just above the bar: same padding, same
  *  height. */
-const statPill = "flex h-5 items-center gap-1 rounded-md bg-black px-2";
+const statPill = "flex h-5 items-center gap-1 rounded-md bg-black/(--bar-alpha) px-2";
 const statPillShadow = "0 0 0 1px rgb(255 255 255 / 0.1)";
 
 /** The square preview above the bar, in CSS pixels. Fixed, so moving between
@@ -179,9 +213,10 @@ const PREVIEW_SIZE = 112;
 const ABOVE_BAR = PREVIEW_SIZE + 8;
 /** The bar with one line typed. */
 const BAR_HEIGHT = 72;
-/** From the bar's bottom to the results list's top: the type filter row (mt-1.5,
- *  p-0.5 and 22px pills) and the panel's mt-2. */
-const BAR_TO_RESULTS = 32 + 8;
+/** From the bar's bottom to the results list's top: the mode pills row
+ *  (mt-[7px]), the type filter row (mt-1.5), each p-0.5 around 22px pills,
+ *  and the panel's mt-[7px]: an even 8px between their visible edges. */
+const BAR_TO_RESULTS = 33 + 32 + 7;
 /** A result row (search-results.tsx h-9) and the list's p-1.5 top and bottom. */
 const RESULT_ROW = 36;
 const RESULTS_PADDING = 12;
@@ -250,12 +285,18 @@ function hideWindow() {
   return invoke("hide_window").catch(() => getCurrentWindow().hide());
 }
 
-/** App memory (shell, webview and backend), refreshed while the window is open.
- *  Null on every show until the first fresh reading: the number from before
- *  the window was hidden is stale (the webview was trimmed and resumed since). */
-function useMemoryUsage(shownAt: number) {
+/** App memory (shell, webview and backend), refreshed while the window is
+ *  shown. Null on every show until the first fresh reading: the number from
+ *  before the window was hidden is stale (the webview was trimmed and resumed
+ *  since). Stops while hidden: each reading wakes the suspended webview and
+ *  the backend, which brings back the memory that hiding trimmed. */
+function useMemoryUsage(shownAt: number, hidden: boolean) {
   const [mb, setMb] = useState<number | null>(null);
   useEffect(() => {
+    // Cleared on show, not on hide: the placeholder pulses, and a hidden page
+    // that isn't suspended (`tauri dev` never suspends it) would draw that
+    // animation the whole time it's hidden.
+    if (hidden) return;
     setMb(null);
     const poll = () =>
       invoke<number>("memory_usage")
@@ -272,13 +313,18 @@ function useMemoryUsage(shownAt: number) {
       clearTimeout(first);
       clearInterval(timer);
     };
-  }, [shownAt]);
+  }, [shownAt, hidden]);
   return mb;
 }
 
+// The search bar's padding (p-[5px] below): what sits inside it is this far from its edge.
+const BAR_INSET = 5;
+
 function App() {
+  const shape = useShape();
   const [shownAt, setShownAt] = useState(0); // bumps on every Alt+S
-  const memoryMb = useMemoryUsage(shownAt);
+  const [hidden, setHidden] = useState(false);
+  const memoryMb = useMemoryUsage(shownAt, hidden);
   // Null until the page has its first; refreshed on every show.
   const [shown, setShown] = useState<ShownState | null>(null);
   const pendingUpdate = usePendingUpdate(shown?.pending_update ?? null);
@@ -288,7 +334,14 @@ function App() {
   const snap = useSnap(snapMode, shownAt);
   const [searchMs, setSearchMs] = useState<number | null>(null);
   const [query, setQuery] = useState("");
+  // What the bar searches, chosen with the pills under it (or Tab).
+  const [mode, setMode] = useState<SearchMode>("files");
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const [results, setResults] = useState<SearchResult[]>([]);
+  // The query `results` came from; until the newest one's are in, the
+  // fallback rows wait rather than judge it by the last query's.
+  const [resultsFor, setResultsFor] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<FileGroup | null>(null);
   // Set when the window comes back; the next new query drops the type filter.
   const reshown = useRef(false);
@@ -304,15 +357,14 @@ function App() {
   const [recent, setRecent] = useState<string[]>([]);
   useEffect(() => setRecent(shown?.recent ?? []), [shown]);
 
-  /** Keeps `text` as a recent search: called once something came of it. */
-  const remember = useCallback((text: string) => {
+  /** Keeps `text` as a recent search, a web one if `web`: called once
+   *  something came of it. */
+  const remember = useCallback((text: string, web = false) => {
     let t = text.trim();
-    const web = webQueryOf(t, settingsRef.current.web.trigger);
-    // "/cats" and "/ cats" are the same web search.
-    if (web !== null) t = RECENT_WEB_PREFIX + web;
+    if (!t || !settingsRef.current.search.remember_recent) return;
+    if (web) t = RECENT_WEB_PREFIX + t;
     // Would read back as a web search.
     else if (t.startsWith(RECENT_WEB_PREFIX)) return;
-    if (!t || t === RECENT_WEB_PREFIX || !settingsRef.current.search.remember_recent) return;
     setRecent((r) => [t, ...r.filter((q) => q !== t)]);
     invoke("add_recent_search", { query: t }).catch(() => {});
   }, []);
@@ -335,41 +387,81 @@ function App() {
   indexRef.current = index;
 
   const ready = index.kind === "ready";
-  const trigger = settings.web.trigger;
-  const webQuery = webQueryOf(query, trigger);
-  const contentTrigger = settings.search.content_trigger;
+  const webQuery = mode === "web" ? query.trim() : null;
   // Off hides image results; their text stays until deleted in settings.
   const imagesOn = settings.images.enabled;
-  // Settings keep the shortcuts from starting with each other.
-  const contentQuery = webQuery === null ? contentQueryOf(query, contentTrigger) : null;
-  const aiTrigger = settings.ai.trigger;
-  const aiQuery = webQuery === null && contentQuery === null ? aiQueryOf(query, aiTrigger) : null;
-  // The other shortcuts win if the user has set one to "=".
-  const calcQuery = webQuery === null && contentQuery === null && aiQuery === null ? calcQueryOf(query) : null;
-  // A typed URL opens the site instead of searching files or the web for it,
-  // also after the web search shortcut ("/github.com").
-  const urlQuery =
-    webQuery !== null ? urlOf(webQuery) : calcQuery === null && contentQuery === null && aiQuery === null ? urlOf(query) : null;
+  const contentQuery = mode === "inside" ? query.trim() : null;
+  const aiQuery = mode === "ai" ? query.trim() : null;
+  const calcQuery = mode === "files" ? calcQueryOf(query) : null;
+  // A typed URL opens the site instead of searching files or the web for it.
+  const urlQuery = webQuery !== null ? urlOf(webQuery) : mode === "files" && calcQuery === null ? urlOf(query) : null;
   const [contentState, setContentState] = useState<ContentState | null>(null);
+  // The clipboard history (the Clipboard pill): what was copied, searched as
+  // you type, newest first with pinned clips above.
+  const clipMode = mode === "clipboard";
+  const clipboardOn = settings.clipboard.enabled;
+  const [clips, setClips] = useState<ClipItem[]>([]);
+  // The query `clips` came from; null until the first list is in.
+  const [clipsFor, setClipsFor] = useState<string | null>(null);
+  const [clipActive, setClipActive] = useState<number | null>(null);
+  // Whether there's more history past what's listed: it's listed CLIP_PAGE
+  // clips at a time, the next page asked for on scrolling near the end.
+  const [clipsMore, setClipsMore] = useState(false);
+  const clipsLoadingMore = useRef(false);
+  const [clipEditing, setClipEditing] = useState<number | null>(null);
+  const [clipError, setClipError] = useState<{ id: number; message: string } | null>(null);
+  const clipSeq = useRef(0);
   const contentShown = contentQuery && contentState?.query === contentQuery ? contentState.kind : null;
+  const switchMode = (m: SearchMode) => {
+    setMode(m);
+    searchRef.current?.querySelector("textarea")?.focus();
+  };
   const rememberRecent = settings.search.remember_recent;
   const recentFiles = useMemo(() => recent.filter((q) => !q.startsWith(RECENT_WEB_PREFIX)).slice(0, RECENT_SHOWN), [recent]);
   const recentWeb = useMemo(() => recent.filter((q) => q.startsWith(RECENT_WEB_PREFIX)).slice(0, RECENT_SHOWN), [recent]);
-  // Listed while only the trigger is typed; ArrowDown moves into the list.
+  // Listed while nothing is typed in Web; ArrowDown moves into the list.
   const showRecentWeb = rememberRecent && webQuery === "" && recentWeb.length > 0;
   const [recentWebActive, setRecentWebActive] = useState<number | null>(null);
   useEffect(() => {
     if (!showRecentWeb) setRecentWebActive(null);
   }, [showRecentWeb]);
   // File searches are listed the same way, in a panel under the empty box.
-  const showRecentFiles = ready && rememberRecent && query === "" && recentFiles.length > 0;
+  const showRecentFiles = ready && rememberRecent && mode === "files" && query === "" && recentFiles.length > 0;
   const [recentFilesActive, setRecentFilesActive] = useState<number | null>(null);
   useEffect(() => {
     if (!showRecentFiles) setRecentFilesActive(null);
   }, [showRecentFiles]);
   // With a provider, web searches show their results here; without, they open
   // in the browser.
-  const provider = providerOf(settings.web.provider);
+  // Local too, so the arrows can step through providers faster than the save
+  // comes back (as the browser is).
+  const [savedProvider, setSavedProvider] = useState(settings.web.provider);
+  useEffect(() => setSavedProvider(settings.web.provider), [settings.web.provider]);
+  const provider = providerOf(savedProvider);
+  // The providers with a key saved, offered in the web-search menu. Asked
+  // again on each show and each time the menu opens, as keys are added in
+  // settings while this window stays loaded.
+  const [keyedProviders, setKeyedProviders] = useState<ProviderId[]>([]);
+  const loadKeyedProviders = useCallback(() => {
+    invoke<KeyStatus[]>("api_keys")
+      .then((keys) => setKeyedProviders(PROVIDERS.filter((p) => keys.some((k) => k.provider === p.id && k.hint)).map((p) => p.id)))
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (shownAt) loadKeyedProviders();
+  }, [shownAt, loadKeyedProviders]);
+  // The open menu's full height, for the room the window makes under the bar
+  // for it: it lists browsers and, for a web search, engines and providers.
+  const [menuHeight, setMenuHeight] = useState(0);
+  useEffect(() => {
+    if (!browserMenuOpen) return;
+    const frame = requestAnimationFrame(() => {
+      const menu = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]');
+      // Less the gap the row under the bar already gives it.
+      if (menu) setMenuHeight(Math.max(0, menu.scrollHeight - BROWSER_MENU_OVERLAP));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [browserMenuOpen, keyedProviders]);
   const [webState, setWebState] = useState<WebState>({ kind: "idle" });
   const [webActive, setWebActive] = useState<number | null>(null);
   const webSeq = useRef(0);
@@ -379,15 +471,24 @@ function App() {
   const aiModel = aiProvider ? (settings.ai.models[aiProvider.id] ?? "") : "";
   const [aiState, setAiState] = useState<AiState | null>(null);
   const aiSeq = useRef(0);
-  // Typing on hides the answer; an unfinished one stops, as it costs.
-  const aiShown = aiState && aiState.question === aiQuery ? aiState : null;
+  // Files go with questions to ChatGPT (Sign in with ChatGPT) only: inside
+  // the request, as the plan's route has no upload API (attachments.rs).
+  const canAttach = aiProvider?.id === "chatgpt";
+  const [attached, setAttached] = useState<string[]>([]);
+  const sentFiles = canAttach ? attached : [];
+  // While the file picker is open: the window losing focus to it stays up.
+  const picking = useRef(false);
+  // Typing on (or changing the files) hides the answer; an unfinished one
+  // stops, as it costs.
+  const aiCurrent = (s: AiState) => s.question === aiQuery && sameFiles(s.files, sentFiles);
+  const aiShown = aiState && aiCurrent(aiState) ? aiState : null;
   useEffect(() => {
-    if (aiState && aiState.question !== aiQuery && (aiState.phase === "reading" || aiState.phase === "streaming")) {
+    if (aiState && !aiShown && (aiState.phase === "reading" || aiState.phase === "streaming")) {
       aiSeq.current++;
       stopAi();
       setAiState(null);
     }
-  }, [aiQuery, aiState]);
+  }, [aiState, aiShown]);
   // The answer to the "=" calculation, shown after the text; for the
   // expression it was for, so typing on hides a stale one.
   const [calc, setCalc] = useState<{ expr: string; answer: string } | null>(null);
@@ -404,6 +505,40 @@ function App() {
     () => (activeFilter ? results.filter((r) => groupOf(r) === activeFilter) : results),
     [results, activeFilter]
   );
+  // A file search that finds little offers to ask the AI or search the web
+  // instead, in rows under the results: the arrows go on into them.
+  const fallbackText = query.trim();
+  const showFallbacks =
+    ready &&
+    mode === "files" &&
+    calcQuery === null &&
+    urlQuery === null &&
+    fallbackText !== "" &&
+    resultsFor === query &&
+    results.length < FALLBACK_BELOW;
+  const rowCount = visible.length + (showFallbacks ? FALLBACKS.length : 0);
+  const fallbackActive =
+    showFallbacks && activeIndex !== null && activeIndex >= visible.length ? activeIndex - visible.length : null;
+  // The active row's rename and delete buttons: which one ArrowRight has
+  // moved onto (an index into ROW_ACTIONS), the result being renamed in its
+  // row (always the active one: being on Rename is editing the name), and
+  // why the last rename or delete failed.
+  const [rowAction, setRowAction] = useState<number | null>(null);
+  const [renamingId, setRenamingId] = useState<number | null>(null);
+  const renamingIdRef = useRef(renamingId);
+  renamingIdRef.current = renamingId;
+  const [rowError, setRowError] = useState<{ id: number; message: string } | null>(null);
+  useEffect(() => {
+    setRowAction(null);
+    setRowError(null);
+    // Another row now: its buttons would act on that row, not the one being
+    // renamed. The name box goes, and typing goes back to the search box.
+    if (renamingIdRef.current !== null) {
+      setRenamingId(null);
+      focusSearchBox();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeIndex, visible]);
 
   // Fit the window to the preview, search box and results as they change.
   useEffect(() => {
@@ -457,20 +592,42 @@ function App() {
     getCurrentWebview().setZoom(uiScale).catch(() => {});
   }, [uiScale]);
 
+  // The search bar opacity setting: the bar, pills and panels are black at
+  // this alpha (bg-black/(--bar-alpha)), the desktop showing through.
+  const barOpacity = settings.bar_opacity;
+  useEffect(() => {
+    document.documentElement.style.setProperty("--bar-alpha", `${Math.round(barOpacity * 100)}%`);
+  }, [barOpacity]);
+
   // Clicking another app closes the search, as nothing covers the screen
   // any more. Not while the UAC prompt (which takes focus) is open. Only
   // blur is handled: a new window opens already focused and never reports
   // gaining focus. A blur can arrive late: the page is suspended while hidden
   // and only handles it after the next Alt+S has shown the window again, so
   // check the window really is unfocused before hiding it.
+  //
+  // While files can be dropped here (ChatGPT answers), a press in another app
+  // may be the start of dragging one in from Explorer: the window stays up
+  // until the button is let go, and stays open if files were dropped.
   useEffect(() => {
     const win = getCurrentWindow();
-    const unlisten = win.onFocusChanged(({ payload: focused }) => {
-      if (focused || indexRef.current.kind === "asking") return;
-      win
-        .isFocused()
-        .then((now) => (now ? undefined : hideWindow()))
-        .catch(() => {});
+    const unlisten = win.onFocusChanged(async ({ payload: focused }) => {
+      if (focused || indexRef.current.kind === "asking" || picking.current) return;
+      try {
+        if (await win.isFocused()) return;
+        if (onDropRef.current) {
+          const blurredAt = Date.now();
+          const held = () => invoke<boolean>("primary_button_down").catch(() => false);
+          while (await held()) await new Promise((r) => setTimeout(r, 50));
+          // The drop arrives just after the button comes up.
+          await new Promise((r) => setTimeout(r, 150));
+          if (droppedAt.current > blurredAt) return;
+          if (await win.isFocused()) return;
+        }
+        await hideWindow();
+      } catch {
+        // The window is gone.
+      }
     });
     return () => {
       unlisten.then((fn) => fn());
@@ -498,13 +655,22 @@ function App() {
       else measureScreen();
       // A hidden window comes back with the last query: select it so typing
       // starts a new search, or clear it if the settings say so.
-      if (settingsRef.current.search.clear_on_close) setQuery("");
+      if (settingsRef.current.search.clear_on_close) {
+        setQuery("");
+        setMode("files");
+        setAttached([]);
+        setAttachNote(null);
+      }
       else searchRef.current?.querySelector("textarea")?.select();
       // The type filter goes with that search: typing a new one shows all.
       reshown.current = true;
+      setHidden(false);
       setShownAt(Date.now());
     });
-    const unlistenHidden = listen("search-hidden", trimPreviews);
+    const unlistenHidden = listen("search-hidden", () => {
+      trimPreviews();
+      setHidden(true);
+    });
     const unlistenFocus = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
       if (focused) focusSearch();
     });
@@ -564,12 +730,10 @@ function App() {
 
   useEffect(() => {
     const seq = ++searchSeq.current;
-    const web = webQueryOf(query, trigger) !== null;
-    const inside = web ? null : contentQueryOf(query, contentTrigger);
-    const ai = !web && inside === null && aiQueryOf(query, aiTrigger) !== null;
-    const other = inside === null && (web || ai || calcQueryOf(query) !== null || urlOf(query) !== null);
+    const inside = mode === "inside" ? query.trim() : null;
+    const other = mode === "web" || mode === "ai" || mode === "clipboard" || calcQueryOf(query) !== null || urlOf(query) !== null;
     // Inside files doesn't need the app's own index: Windows Search answers it.
-    if ((!ready && inside === null) || !query.trim() || other || inside === "") {
+    if ((!ready && inside === null) || !query.trim() || (inside === null && other)) {
       setSearchMs(null);
       setResults([]);
       setActiveIndex(null);
@@ -587,7 +751,9 @@ function App() {
           if (seq !== searchSeq.current) return;
           setSearchMs(Math.max(1, Math.round(performance.now() - started)));
           setResults(r);
-          setActiveIndex(r.length ? 0 : null);
+          setResultsFor(query);
+          // A file search with nothing found highlights its first fallback row.
+          setActiveIndex(r.length || inside === null ? 0 : null);
           if (inside !== null) setContentState({ query: inside, kind: "done" });
         })
         .catch((err) => {
@@ -601,7 +767,7 @@ function App() {
         });
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [query, ready, shownAt, maxResults, trigger, contentTrigger, aiTrigger, imagesOn]);
+  }, [query, mode, ready, shownAt, maxResults, imagesOn]);
 
   // Calculate as you type, without the search's pause: the backend gives up
   // on anything that takes over 100 ms. Only the newest answer is shown.
@@ -615,6 +781,123 @@ function App() {
       })
       .catch(() => {});
   }, [calcQuery]);
+
+  /** Lists the first `limit` clips of the history for the box's text, and
+   *  highlights the one `active` picks from them (by default `keep`, if
+   *  it's still listed after pinning moved it, else the first). */
+  const loadClips = useCallback(
+    (text: string, keep?: number, limit = CLIP_PAGE, active?: (found: ClipItem[]) => number | null) => {
+      const seq = ++clipSeq.current;
+      const started = performance.now();
+      return backend
+        .clips(text.trim(), limit)
+        .then((found) => {
+          if (seq !== clipSeq.current) return;
+          setSearchMs(Math.max(1, Math.round(performance.now() - started)));
+          setClips(found);
+          setClipsFor(text);
+          setClipsMore(found.length >= limit);
+          const at = keep === undefined ? -1 : found.findIndex((c) => c.id === keep);
+          setClipActive(active ? active(found) : at >= 0 ? at : found.length ? 0 : null);
+        })
+        .catch((err) => {
+          if (seq !== clipSeq.current) return;
+          console.error("Couldn't list the clipboard history:", err);
+          setClips([]);
+          setClipsFor(text);
+          setClipsMore(false);
+          setClipActive(null);
+        })
+        .finally(() => {
+          if (seq === clipSeq.current) clipsLoadingMore.current = false;
+        });
+    },
+    []
+  );
+
+  /** The next page of the history, the list kept as it is above it; `next`
+   *  highlights the first new clip (ArrowDown off the end). */
+  const loadMoreClips = (next = false) => {
+    if (!clipsMore || clipsLoadingMore.current) return;
+    clipsLoadingMore.current = true;
+    const shown = clips.length;
+    const activeId = clipActive === null ? null : clips[clipActive]?.id;
+    loadClips(queryRef.current, undefined, shown + CLIP_PAGE, (found) => {
+      if (next) return found.length > shown ? shown : found.length ? found.length - 1 : null;
+      const at = activeId === null ? -1 : found.findIndex((c) => c.id === activeId);
+      return at >= 0 ? at : null;
+    });
+  };
+
+  // Searched as you type, and again on every show: things were copied since.
+  useEffect(() => {
+    setClipEditing(null);
+    setClipError(null);
+    if (!clipMode || !clipboardOn || !shownAt) {
+      clipSeq.current++;
+      clipsLoadingMore.current = false;
+      setClips([]);
+      setClipsFor(null);
+      setClipsMore(false);
+      setClipActive(null);
+      return;
+    }
+    const timer = setTimeout(() => loadClips(query), query.trim() ? SEARCH_DEBOUNCE_MS : 0);
+    return () => clearTimeout(timer);
+  }, [clipMode, clipboardOn, query, shownAt, loadClips]);
+
+  /** Enter (or a click) on a clip: back on the clipboard and pasted into the
+   *  app that was in front; Ctrl+C (or Ctrl+click) only copies it. Rust hides
+   *  the window. */
+  const pickClip = (clip: ClipItem, copyOnly: boolean) => {
+    invoke("clipboard_paste", { id: clip.id, paste: !copyOnly }).catch((err) => setClipError({ id: clip.id, message: String(err) }));
+  };
+
+  const runClipAction = (clip: ClipItem, action: ClipAction) => {
+    setClipError(null);
+    const failed = (err: unknown) => setClipError({ id: clip.id, message: err instanceof Error ? err.message : String(err) });
+    if (action === "keywords") {
+      setClipEditing(clip.id);
+    } else if (action === "pin") {
+      backend
+        .pinClip(clip.id, !clip.pinned)
+        .then(() => loadClips(queryRef.current, clip.id, Math.max(CLIP_PAGE, clips.length)))
+        .catch(failed);
+    } else {
+      backend
+        .deleteClip(clip.id)
+        .then(() => {
+          const left = clips.length - 1;
+          setClips((cs) => cs.filter((c) => c.id !== clip.id));
+          // The row below moves up into its place; the last one's is above.
+          setClipActive((i) => (i === null || left === 0 ? null : Math.min(i, left - 1)));
+        })
+        .catch(failed);
+    }
+  };
+
+  const submitClipKeywords = (clip: ClipItem, keywords: string) => {
+    setClipEditing(null);
+    focusSearchBox();
+    if (keywords === clip.keywords) return;
+    backend
+      .setClipKeywords(clip.id, keywords)
+      .then(() => setClips((cs) => cs.map((c) => (c.id === clip.id ? { ...c, keywords: keywords.split(/\s+/).filter(Boolean).join(" ") } : c))))
+      .catch((err) => setClipError({ id: clip.id, message: String(err) }));
+  };
+
+  const cancelClipKeywords = () => {
+    setClipEditing(null);
+    focusSearchBox();
+  };
+
+  const turnOnClipboard = () => {
+    const s = settingsRef.current;
+    saveSettings({ ...s, clipboard: { ...s.clipboard, enabled: true } }).catch((err) =>
+      console.error("Failed to turn on the clipboard history:", err)
+    );
+    focusSearchBox();
+  };
 
   /** Enter on a calculation: copies the answer and gets out of the way. */
   const copyAnswer = () => {
@@ -633,7 +916,8 @@ function App() {
   const openResult = useCallback(async (r: SearchResult, reveal: boolean) => {
     if (opening.current) return;
     opening.current = true;
-    remember(queryRef.current);
+    // Only file searches come back from the recent list.
+    if (modeRef.current === "files") remember(queryRef.current);
     try {
       if (r.type === "app") {
         // Not a file: nothing to reveal, and nothing in the index to rank.
@@ -652,6 +936,83 @@ function App() {
     }
     await hideWindow();
   }, [remember]);
+
+  const focusSearchBox = () => searchRef.current?.querySelector("textarea")?.focus();
+
+  /** Onto the Rename button, which turns the row's name into a box to type
+   *  the new one in. */
+  const startRename = (r: SearchResult) => {
+    setRowError(null);
+    setRenamingId(r.id);
+    setRowAction(ROW_ACTIONS.indexOf("rename"));
+  };
+
+  /** The name box lost focus (a click elsewhere, the window hidden): leaves
+   *  the name as it was. */
+  const cancelRename = () => {
+    setRenamingId(null);
+    setRowError(null);
+    setRowAction((a) => (a === ROW_ACTIONS.indexOf("rename") ? null : a));
+  };
+
+  /** Out of the name box by the keyboard, without renaming: back onto the row
+   *  (ArrowLeft, Escape) or on to the Delete button (ArrowRight). */
+  const leaveRename = (to: "row" | "delete") => {
+    // First: the box's blur cancels the rename, and what's set after wins.
+    focusSearchBox();
+    setRenamingId(null);
+    setRowError(null);
+    setRowAction(to === "delete" ? ROW_ACTIONS.indexOf("delete") : null);
+  };
+
+  const renaming = useRef(false);
+  const submitRename = async (r: SearchResult, name: string) => {
+    if (renaming.current) return;
+    if (name === r.name) {
+      leaveRename("row");
+      return;
+    }
+    renaming.current = true;
+    try {
+      const path = await invoke<string>("rename_result", { path: r.path, name });
+      // Straight into the index, so the next search has it; the watcher
+      // catches it anyway if this fails. Id 0: a content result the index
+      // doesn't have.
+      if (r.id) backend.renamed(r.id, name).catch((err) => console.error("Couldn't update the index:", err));
+      setResults((rs) => rs.map((x) => (x.id === r.id ? { ...x, name, path } : x)));
+      focusSearchBox();
+      setRenamingId(null);
+      setRowAction(null);
+    } catch (err) {
+      setRowError({ id: r.id, message: String(err) });
+    } finally {
+      renaming.current = false;
+    }
+  };
+
+  const deleting = useRef(false);
+  const deleteResult = async (r: SearchResult) => {
+    if (deleting.current) return;
+    deleting.current = true;
+    try {
+      await invoke("delete_result", { path: r.path });
+      if (r.id) backend.deleted(r.id).catch((err) => console.error("Couldn't update the index:", err));
+      const left = visible.length - 1;
+      setResults((rs) => rs.filter((x) => x.id !== r.id));
+      // The row below moves up into its place; the last one's is above.
+      setActiveIndex((i) => (i === null || left === 0 ? null : Math.min(i, left - 1)));
+    } catch (err) {
+      setRowError({ id: r.id, message: String(err) });
+    } finally {
+      deleting.current = false;
+    }
+  };
+
+  const runRowAction = (r: SearchResult, action: RowAction) => {
+    if (r.type === "app") return;
+    if (action === "rename") startRename(r);
+    else deleteResult(r);
+  };
 
   const requestPermission = useCallback(async () => {
     setIndex({ kind: "asking" });
@@ -691,11 +1052,11 @@ function App() {
 
   /** Asks the AI `question`, after searching the web for sources when the
    *  settings say so and there's a provider to search with. */
-  const askQuestion = async (question: string) => {
+  const askQuestion = async (question: string, files: string[]) => {
     if (!aiProvider || !question) return;
     const id = ++aiSeq.current;
     const update = (change: (s: AiState) => AiState) => setAiState((s) => (s && s.id === id ? change(s) : s));
-    setAiState({ id, question, phase: "reading", answer: "", sources: [] });
+    setAiState({ id, question, phase: "reading", answer: "", sources: [], files });
     let sources: AiSource[] = [];
     // Perplexity searches the web itself.
     if (provider && settings.ai.web_sources && aiProvider.id !== "perplexity") {
@@ -710,6 +1071,7 @@ function App() {
         aiModel,
         question,
         sources,
+        files,
         (text) => update((s) => ({ ...s, phase: "streaming", answer: s.answer + text })),
         (found) => update((s) => ({ ...s, sources: found }))
       );
@@ -728,16 +1090,121 @@ function App() {
       return;
     }
     if (aiShown && aiShown.phase !== "error") return;
-    askQuestion(aiQuery);
+    askQuestion(aiQuery, sentFiles);
+  };
+
+  /** Adds `paths` after the files already attached: those ChatGPT can read,
+   *  up to the most a question takes, with a note on any left out. */
+  const addFiles = (paths: string[]) => {
+    const readable = (p: string) => ATTACHABLE.extensions.includes(p.split(".").pop()?.toLowerCase() ?? "");
+    const unreadable = paths.filter((p) => !readable(p));
+    const fresh = paths.filter((p) => readable(p) && !attached.includes(p));
+    const room = ATTACHABLE.max - attached.length;
+    setAttached([...attached, ...fresh.slice(0, Math.max(0, room))]);
+    setAttachNote(
+      unreadable.length
+        ? `${unreadable.length === 1 ? fileNameOf(unreadable[0]) : `${unreadable.length} files`} left out: attach PDFs, images or text files.`
+        : fresh.length > room
+          ? `Up to ${ATTACHABLE.max} files a question.`
+          : null
+    );
+  };
+
+  // Files dragged onto the window (from the results, or from Explorer) are
+  // attached too, while ChatGPT answers; dropping one switches to asking it.
+  const [dropping, setDropping] = useState(false);
+  const [attachNote, setAttachNote] = useState<string | null>(null);
+  const onDropRef = useRef<((paths: string[]) => void) | null>(null);
+  // When files were last dropped, for the window that lost focus to the drag.
+  const droppedAt = useRef(0);
+  onDropRef.current = canAttach
+    ? (paths) => {
+        addFiles(paths);
+        if (mode !== "ai") switchMode("ai");
+        else focusSearchBox();
+      }
+    : null;
+  useEffect(() => {
+    const unlisten = getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (!onDropRef.current) return setDropping(false);
+      if (payload.type === "enter") setDropping(payload.paths.length > 0);
+      else if (payload.type === "leave") setDropping(false);
+      else if (payload.type === "drop") {
+        setDropping(false);
+        if (!payload.paths.length) return;
+        droppedAt.current = Date.now();
+        onDropRef.current(payload.paths);
+        // Dragged in from another app, which still has the focus.
+        getCurrentWindow().setFocus().catch(() => {});
+      }
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  // Ctrl+V while asking ChatGPT attaches what's on the clipboard: files
+  // copied in Explorer by their paths, an image that isn't a file (a
+  // screenshot) saved first. Text pastes into the box as usual.
+  const onPasteRef = useRef<((e: ClipboardEvent) => void) | null>(null);
+  onPasteRef.current =
+    canAttach && mode === "ai" && !snapMode
+      ? (e) => {
+          const data = e.clipboardData;
+          if (!data) return;
+          const files = Array.from(data.files);
+          if (!files.length && !data.types.includes("Files") && data.getData("text/plain")) return;
+          e.preventDefault();
+          invoke<string[]>("clipboard_files")
+            .then(async (paths) => {
+              if (paths.length) return addFiles(paths);
+              const images = files.filter((f) => f.type.startsWith("image/"));
+              if (!images.length) return;
+              const saved = await Promise.all(
+                images.map(async (f) =>
+                  invoke<string>("save_pasted_image", new Uint8Array(await f.arrayBuffer()), {
+                    headers: { ext: f.type === "image/jpeg" ? "jpg" : f.type.slice("image/".length) },
+                  })
+                )
+              );
+              addFiles(saved);
+            })
+            .catch((err) => setAttachNote(String(err)));
+        }
+      : null;
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => onPasteRef.current?.(e);
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
+
+  /** Picks files to send with the question, after any already attached. */
+  const attachFiles = async () => {
+    picking.current = true;
+    let picked: string | string[] | null = null;
+    try {
+      picked = await openDialog({
+        multiple: true,
+        title: "Attach files for ChatGPT",
+        filters: [{ name: "PDFs, images and text files", extensions: ATTACHABLE.extensions }],
+      });
+    } catch {
+      // Closed, or couldn't open: nothing attached.
+    } finally {
+      picking.current = false;
+      focusSearchBox();
+    }
+    if (!picked) return;
+    addFiles(Array.isArray(picked) ? picked : [picked]);
   };
 
   /** Runs a recent web search again, as Enter on it would. */
   const runRecentWeb = (text: string) => {
     const q = text.slice(RECENT_WEB_PREFIX.length);
     if (!q) return;
-    const typed = trigger + q;
-    setQuery(typed);
-    remember(typed);
+    setMode("web");
+    setQuery(q);
+    remember(q, true);
     const url = urlOf(q);
     if (url) openUrl(url);
     else if (provider) searchProvider(q);
@@ -759,11 +1226,12 @@ function App() {
   /** Enter on a typed URL: opens the site in the chosen browser. */
   const openTypedUrl = () => {
     if (urlQuery === null) return;
-    remember(query);
+    remember(webQuery ?? query, webQuery !== null);
     openUrl(urlQuery);
   };
 
-  /** Tab in the web-search or URL row: the next browser; Shift+Tab goes back. */
+  /** ArrowDown (or Ctrl+Tab) in the web-search or URL row: the next browser;
+   *  ArrowUp (or Ctrl+Shift+Tab) goes back. */
   const cycleBrowser = (back: boolean) => {
     const at = browsers.findIndex((b) => b.id === browser.id);
     const step = back ? -1 : 1;
@@ -776,11 +1244,75 @@ function App() {
     saveSettings({ ...s, web: { ...s.web, browser: id } }).catch((err) => console.error("Failed to save browser:", err));
   };
 
+  /** The web-search menu's other half: an engine opens the search in the
+   *  browser, a provider shows its results here. Saved as the Search and API
+   *  keys settings pages save them. */
+  const chooseWebSource = (source: { engine: SearchEngineId | "custom" } | { provider: ProviderId }) => {
+    const s = settingsRef.current;
+    const web = "engine" in source ? { ...s.web, engine: source.engine, provider: "browser" as const } : { ...s.web, provider: source.provider };
+    setSavedProvider(web.provider);
+    saveSettings({ ...s, web }).catch((err) => console.error("Failed to save web search:", err));
+  };
+
+  /** ArrowDown in the web-search row: the next of the menu's left column, the
+   *  browsers and then the providers with a key; ArrowUp goes back. Landing
+   *  on a browser opens searches in it, with the engine; on a provider, its
+   *  results show here. */
+  const cycleWebTarget = (back: boolean) => {
+    const targets = [
+      ...browsers.map((b) => ({ browser: b.id })),
+      ...keyedProviders.map((id) => ({ provider: id })),
+    ];
+    const at = provider
+      ? browsers.length + keyedProviders.indexOf(provider.id)
+      : browsers.findIndex((b) => b.id === browser.id);
+    const next = targets[(Math.max(at, 0) + (back ? -1 : 1) + targets.length) % targets.length];
+    const s = settingsRef.current;
+    const web =
+      "browser" in next ? { ...s.web, browser: next.browser, provider: "browser" as const } : { ...s.web, provider: next.provider };
+    setSavedBrowser(web.browser);
+    setSavedProvider(web.provider);
+    saveSettings({ ...s, web }).catch((err) => console.error("Failed to save web search:", err));
+  };
+
+  /** The type pills under the bar (All, then each group); `back` goes the
+   *  other way. */
+  const cycleTypeFilter = (back: boolean) => {
+    if (groups.length < 2) return;
+    const order: (FileGroup | null)[] = [null, ...groups.map((g) => g.id)];
+    const at = order.indexOf(activeFilter);
+    setTypeFilter(order[(at + (back ? -1 : 1) + order.length) % order.length]);
+    reshown.current = false;
+    setActiveIndex(0);
+  };
+
+  // Tab, while it's held: Q pressed with it steps the type pills instead,
+  // so the mode only changes when Tab comes up without a Q.
+  const tabHeld = useRef<{ used: boolean } | null>(null);
+
+  const handleKeyUpCapture = (e: ReactKeyboardEvent) => {
+    if (e.key !== "Tab" || !tabHeld.current) return;
+    const { used } = tabHeld.current;
+    tabHeld.current = null;
+    if (used || snapMode) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // Along the pills as they're laid out, Clipboard last.
+    const order: SearchMode[] = [...SEARCH_MODES, "clipboard"];
+    const step = e.shiftKey ? -1 : 1;
+    switchMode(order[(order.indexOf(mode) + step + order.length) % order.length]);
+  };
+
   // Results keyboard: runs in the capture phase so InputMessage never sees
   // these keys (its Enter would "send" and clear the box).
   const handleKeyDownCapture = (e: ReactKeyboardEvent) => {
     // The browser menu renders in a portal, but its keys bubble through here.
     if ((e.target as HTMLElement).closest('[data-slot="dropdown-menu-content"]')) return;
+    // A name being edited in its row takes its own keys, but for moving to
+    // another row.
+    if ((e.target as HTMLElement).closest("[data-rename]") && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    // So does a clip's keywords box.
+    if ((e.target as HTMLElement).closest("[data-keywords]")) return;
     if (snapMode) {
       if (snap.handleKey(e)) {
         e.preventDefault();
@@ -794,7 +1326,74 @@ function App() {
       e.stopPropagation();
       return;
     }
-    if (query === "" && e.key !== "Tab") {
+    // Tab moves along the mode pills, Shift+Tab back, when it comes up
+    // (handleKeyUpCapture). Tab+Q, Q pressed while Tab is held, steps the
+    // type pills, Shift+Q back. Ctrl+Tab is the browser for a web search or
+    // URL, and the type pills too.
+    // Ctrl+Shift+V opens the clipboard history, and closes it again.
+    if (e.key.toLowerCase() === "v" && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      switchMode(mode === "clipboard" ? "files" : "clipboard");
+      return;
+    }
+    if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      // A held Tab repeats; only a new press starts over (one whose keyup was
+      // missed, say as the window hid, included).
+      if (!e.repeat || !tabHeld.current) tabHeld.current = { used: false };
+      return;
+    }
+    if (tabHeld.current && e.key.toLowerCase() === "q" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      tabHeld.current.used = true;
+      if (mode === "files" && showResults) cycleTypeFilter(e.shiftKey);
+      return;
+    }
+    // Backspace in an empty box goes back to searching files.
+    if (e.key === "Backspace" && query === "" && mode !== "files") {
+      e.preventDefault();
+      e.stopPropagation();
+      setMode("files");
+      return;
+    }
+    if (clipMode) {
+      const current = clipActive === null ? undefined : clips[clipActive];
+      const key = e.key.toLowerCase();
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (!clips.length) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        setClipError(null);
+        // Off the end of what's listed, onto the next page if there's more.
+        if (step === 1 && clipActive === clips.length - 1 && clipsMore) {
+          loadMoreClips(true);
+          return;
+        }
+        setClipActive((i) => (i === null ? 0 : (i + step + clips.length) % clips.length));
+      } else if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (current) pickClip(current, false);
+      } else if (e.ctrlKey && !e.shiftKey && !e.altKey && key === "c") {
+        // Text selected in the box copies as usual; otherwise it's the clip.
+        const box = e.target as HTMLTextAreaElement | HTMLInputElement;
+        if (box.selectionStart !== box.selectionEnd || !current) return;
+        e.preventDefault();
+        e.stopPropagation();
+        pickClip(current, true);
+      } else if (e.ctrlKey && !e.shiftKey && !e.altKey && (key === "p" || key === "k" || key === "d")) {
+        // Ctrl+P would print, Ctrl+K and Ctrl+D do nothing in the box.
+        e.preventDefault();
+        e.stopPropagation();
+        if (current) runClipAction(current, key === "p" ? "pin" : key === "k" ? "keywords" : "delete");
+      }
+      return;
+    }
+    if (mode === "files" && query === "" && e.key !== "Tab") {
       // The recent searches listed under the empty box: ArrowDown enters the
       // list, ArrowUp walks back up and out (with nothing highlighted it
       // still recalls history), Enter runs the highlighted one and Escape
@@ -823,8 +1422,13 @@ function App() {
       return;
     }
     if (urlQuery !== null) {
-      // Tab cycles the browser to open it in; Enter opens it.
-      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+      // ArrowDown and ArrowUp (or Ctrl+Tab) cycle the browser to open it in;
+      // Enter opens it.
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        cycleBrowser(e.key === "ArrowUp");
+      } else if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
         e.preventDefault();
         e.stopPropagation();
         if (e.key === "Tab") cycleBrowser(e.shiftKey);
@@ -842,7 +1446,7 @@ function App() {
     }
     if (webQuery !== null) {
       if (e.key === "Tab") {
-        // Cycle the browser to search in; Shift+Tab goes back.
+        // Ctrl+Tab cycles the browser to search in; Ctrl+Shift+Tab goes back.
         e.preventDefault();
         e.stopPropagation();
         cycleBrowser(e.shiftKey);
@@ -865,6 +1469,12 @@ function App() {
         e.stopPropagation();
         const step = e.key === "ArrowDown" ? 1 : -1;
         setWebActive((i) => (i === null ? 0 : (i + step + webResults.length) % webResults.length));
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        // With nothing listed to move through, the arrows step through the
+        // menu's left column: the browsers, then the providers with a key.
+        e.preventDefault();
+        e.stopPropagation();
+        cycleWebTarget(e.key === "ArrowUp");
       } else if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
@@ -872,23 +1482,53 @@ function App() {
       }
       return;
     }
+    const current = activeIndex === null ? undefined : visible[activeIndex];
+    const plain = !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      if (!visible.length) return;
+      if (!rowCount) return;
       e.preventDefault();
       e.stopPropagation();
       const step = e.key === "ArrowDown" ? 1 : -1;
-      setActiveIndex((i) => (i === null ? 0 : (i + step + visible.length) % visible.length));
-    } else if (e.key === "Tab") {
-      // Cycle the type pills (All, then each group); Shift+Tab goes back.
+      // Out of the name box too: with one row, the active row doesn't change.
+      if (renamingId !== null) leaveRename("row");
+      setRowAction(null);
+      setActiveIndex((i) => (i === null ? 0 : (i + step + rowCount) % rowCount));
+    } else if (e.key === "ArrowRight" && plain && current && current.type !== "app") {
+      // Onto the row's buttons, once the caret is at the end of the text:
+      // before that, ArrowRight still moves the caret.
+      const box = e.target as HTMLTextAreaElement;
+      const atEnd =
+        !(box instanceof HTMLTextAreaElement) ||
+        (box.selectionStart === box.value.length && box.selectionEnd === box.value.length);
+      if (rowAction === null && !atEnd) return;
       e.preventDefault();
       e.stopPropagation();
-      if (groups.length < 2) return;
-      const order: (FileGroup | null)[] = [null, ...groups.map((g) => g.id)];
-      const step = e.shiftKey ? -1 : 1;
-      const at = order.indexOf(activeFilter);
-      setTypeFilter(order[(at + step + order.length) % order.length]);
-      reshown.current = false;
-      setActiveIndex(0);
+      // Rename opens its box at once; past it (the box's own ArrowRight), the
+      // buttons are only gone onto, and act on Enter.
+      const next = rowAction === null ? 0 : Math.min(rowAction + 1, ROW_ACTIONS.length - 1);
+      if (ROW_ACTIONS[next] === "rename") startRename(current);
+      else setRowAction(next);
+    } else if (e.key === "ArrowLeft" && plain && rowAction !== null && current) {
+      // Back along the buttons, then off them onto the row.
+      e.preventDefault();
+      e.stopPropagation();
+      const back = rowAction === 0 ? null : rowAction - 1;
+      if (back !== null && ROW_ACTIONS[back] === "rename") startRename(current);
+      else setRowAction(back);
+    } else if (e.key === "Escape" && rowAction !== null) {
+      // Off the buttons, rather than hiding the window.
+      e.preventDefault();
+      e.stopPropagation();
+      setRowAction(null);
+    } else if (e.key === "Enter" && !e.shiftKey && rowAction !== null && current) {
+      e.preventDefault();
+      e.stopPropagation();
+      runRowAction(current, ROW_ACTIONS[rowAction]);
+    } else if (e.key === "Tab") {
+      // Ctrl+Tab: the type pills, like Tab+Q; Ctrl+Shift+Tab goes back.
+      e.preventDefault();
+      e.stopPropagation();
+      cycleTypeFilter(e.shiftKey);
     } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       e.stopPropagation();
@@ -916,7 +1556,7 @@ function App() {
         if (showRecentWeb && recentWebActive !== null) runRecentWeb(recentWeb[recentWebActive]);
         return;
       }
-      remember(query);
+      remember(webQuery, true);
       // Ctrl+Enter searches in the browser even with a provider.
       if (!provider || ctrl) {
         searchWeb(settings.web, webQuery, browser.id).catch((err) => console.error("Failed to open browser:", err));
@@ -927,8 +1567,26 @@ function App() {
       }
       return;
     }
+    if (fallbackActive !== null) {
+      runFallback(FALLBACKS[fallbackActive]);
+      return;
+    }
     const r = visible[activeIndex ?? 0];
     if (r) openResult(r, ctrl !== enterReveals);
+  };
+
+  /** A fallback row picked: the file search's text, asked of the AI or
+   *  searched on the web, in that mode. */
+  const runFallback = (f: Fallback) => {
+    if (!fallbackText) return;
+    if (f === "web") {
+      runRecentWeb(RECENT_WEB_PREFIX + fallbackText);
+      return;
+    }
+    setMode("ai");
+    focusSearchBox();
+    // Without an AI chosen, the AI row says where to choose one.
+    if (aiProvider) askQuestion(fallbackText, sentFiles);
   };
 
   // Hide window when pressing Escape (an open menu takes it first)
@@ -943,24 +1601,60 @@ function App() {
   const showResults = (ready || contentQuery !== null) && results.length > 0;
   // Inside files with nothing listed: a hint, or why there's nothing.
   const showContentNotice = contentQuery !== null && !showResults && (contentQuery === "" || contentShown !== null);
+  // Nothing until the first list is in, so an empty panel doesn't flash.
+  const showClipPanel = clipMode && (!clipboardOn || clipsFor !== null);
   const showPanel =
+    showClipPanel ||
+    (!clipMode && index.kind !== "ready" && index.kind !== "checking") ||
     webQuery !== null ||
     aiQuery !== null ||
     urlQuery !== null ||
     showResults ||
+    showFallbacks ||
     showContentNotice ||
-    showRecentFiles ||
-    (index.kind !== "ready" && index.kind !== "checking");
+    showRecentFiles;
 
-  // Picks the browser at the end of the web-search and URL rows.
-  const browserMenu = (
-    <DropdownMenu onOpenChange={setBrowserMenuOpen}>
+  // The menu at the end of the web-search and URL rows: the browser to open
+  // in and, for a web search, what searches it (an engine in the browser, or
+  // a provider with a key, whose results show here).
+  const menuItemClass = "gap-2 py-1 text-[12px] leading-4 text-white focus:text-white";
+  const menuCheck = <CheckIcon size={ROW_ICON_SIZE} className="ml-auto shrink-0" />;
+  const menuLabel = (text: string) => (
+    <div role="presentation" className="px-2 pt-2 pb-1 text-[10px] leading-3 font-medium text-zinc-500 first:pt-1">
+      {text}
+    </div>
+  );
+  const usingProvider = provider !== null;
+  const browserItems = browsers.map((b) => (
+    <DropdownMenuItem key={b.id} className={menuItemClass} onSelect={() => chooseBrowser(b.id)}>
+      <BrowserIcon browser={b} size={ROW_ICON_SIZE} />
+      <span className="truncate">{b.name}</span>
+      {b.id === browser.id && menuCheck}
+    </DropdownMenuItem>
+  ));
+  const webMenu = (withSources: boolean) => (
+    <DropdownMenu
+      onOpenChange={(open) => {
+        setBrowserMenuOpen(open);
+        if (open && withSources) loadKeyedProviders();
+      }}
+    >
       <DropdownMenuTrigger
         className="flex shrink-0 items-center gap-2 rounded-md px-2 py-1 text-[12px] leading-4 text-white outline-hidden transition-colors hover:bg-white/10 focus-visible:bg-white/10 data-[state=open]:bg-white/10"
-        aria-label="Browser to open in"
+        aria-label={withSources ? "Browser and search engine" : "Browser to open in"}
       >
-        <BrowserIcon browser={browser} size={ROW_ICON_SIZE} />
-        <span className="max-w-28 truncate">{browser.name}</span>
+        {/* What searches now: a provider with a key, else the browser it opens in. */}
+        {withSources && provider ? (
+          <>
+            <LogoTile src={provider.logo} />
+            <span className="max-w-28 truncate">{provider.name}</span>
+          </>
+        ) : (
+          <>
+            <BrowserIcon browser={browser} size={ROW_ICON_SIZE} />
+            <span className="max-w-28 truncate">{browser.name}</span>
+          </>
+        )}
         <CaretDownIcon size={ROW_ICON_SIZE} />
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -969,24 +1663,63 @@ function App() {
         // The window is only as tall as the frame (see the spacer
         // below), so don't let the menu flip up while it catches up.
         avoidCollisions={false}
-        className="dark border-white/10 bg-zinc-950 text-white"
+        className={cn("dark border-white/10 bg-zinc-950 text-white", withSources && "w-88")}
         // Hand focus back to the search box, not the trigger.
         onCloseAutoFocus={(e) => {
           e.preventDefault();
           searchRef.current?.querySelector("textarea")?.focus();
         }}
       >
-        {browsers.map((b) => (
-          <DropdownMenuItem
-            key={b.id}
-            className="gap-2 py-1 text-[12px] leading-4 text-white focus:text-white"
-            onSelect={() => chooseBrowser(b.id)}
-          >
-            <BrowserIcon browser={b} size={ROW_ICON_SIZE} />
-            <span className="truncate">{b.name}</span>
-            {b.id === browser.id && <CheckIcon size={ROW_ICON_SIZE} className="ml-auto shrink-0" />}
-          </DropdownMenuItem>
-        ))}
+        {withSources ? (
+          // Two columns, so the list stays short enough for the screen: where
+          // it opens (and the providers that show results here), and what
+          // searches it in the browser.
+          <div className="grid grid-cols-2 gap-x-1">
+            <div className="flex min-w-0 flex-col">
+              {menuLabel("Open in")}
+              {browserItems}
+              {keyedProviders.length > 0 && (
+                <>
+                  {menuLabel("Results here")}
+                  {PROVIDERS.filter((p) => keyedProviders.includes(p.id)).map((p) => (
+                    <DropdownMenuItem key={p.id} className={menuItemClass} onSelect={() => chooseWebSource({ provider: p.id })}>
+                      <LogoTile src={p.logo} />
+                      <span className="truncate">{p.name}</span>
+                      {provider?.id === p.id && menuCheck}
+                    </DropdownMenuItem>
+                  ))}
+                </>
+              )}
+            </div>
+            <div className="flex min-w-0 flex-col">
+              {menuLabel("Search with")}
+              {SEARCH_ENGINES.filter((en) => !("ask" in en)).map((en) => (
+                <DropdownMenuItem key={en.id} className={menuItemClass} onSelect={() => chooseWebSource({ engine: en.id })}>
+                  <LogoTile src={ENGINE_LOGOS[en.id].src} />
+                  <span className="truncate">{en.name}</span>
+                  {!usingProvider && settings.web.engine === en.id && menuCheck}
+                </DropdownMenuItem>
+              ))}
+              {settings.web.custom_url && (
+                <DropdownMenuItem className={menuItemClass} onSelect={() => chooseWebSource({ engine: "custom" })}>
+                  <GlobalSearchIcon size={ROW_ICON_SIZE} className="shrink-0" />
+                  <span className="truncate">Custom</span>
+                  {!usingProvider && settings.web.engine === "custom" && menuCheck}
+                </DropdownMenuItem>
+              )}
+              {menuLabel("Ask an assistant")}
+              {SEARCH_ENGINES.filter((en) => "ask" in en).map((en) => (
+                <DropdownMenuItem key={en.id} className={menuItemClass} onSelect={() => chooseWebSource({ engine: en.id })}>
+                  <LogoTile src={ENGINE_LOGOS[en.id].src} />
+                  <span className="truncate">{en.name}</span>
+                  {!usingProvider && settings.web.engine === en.id && menuCheck}
+                </DropdownMenuItem>
+              ))}
+            </div>
+          </div>
+        ) : (
+          browserItems
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -995,7 +1728,15 @@ function App() {
     // The window is sized to this frame (see the resize effect), not the
     // screen; the padding is room for the shadow.
     <div ref={frameRef} className="dark relative w-fit p-6 select-none">
-      <div className="w-110" onKeyDownCapture={handleKeyDownCapture}>
+      {dropping && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-6 z-50 flex items-center justify-center rounded-xl border border-dashed border-white/40 bg-black/85 text-[12px] leading-4 font-medium text-white"
+        >
+          Drop to attach for ChatGPT
+        </div>
+      )}
+      <div className="w-110" onKeyDownCapture={handleKeyDownCapture} onKeyUpCapture={handleKeyUpCapture}>
         {/* The row above the bar: the preview on the left, the stat pills on
             the right. Both sit on the row's bottom, so the pills stay just
             above the bar whether the preview is there or not. */}
@@ -1042,8 +1783,20 @@ function App() {
           onValueChange={snapMode ? snap.setQuery : setQuery}
           // "2+3=" already ends in "=": just the answer after it.
           ghost={snapMode || calcAnswer === null ? undefined : query.trimEnd().endsWith("=") ? calcAnswer : `= ${calcAnswer}`}
-          placeholder={snapMode ? "find an open window or an app" : "what should i look for you?"}
-          className="gap-0! bg-black! p-[5px]! text-white"
+          placeholder={
+            snapMode
+              ? "find an open window or an app"
+              : mode === "web"
+                ? "search the web"
+                : mode === "inside"
+                  ? "find words inside your files"
+                  : mode === "ai"
+                    ? `ask ${aiProvider ? aiProvider.short : "AI"} anything`
+                    : mode === "clipboard"
+                      ? "search what you copied"
+                      : "what should i look for you?"
+          }
+          className="gap-0! bg-black/(--bar-alpha)! p-[5px]! text-white"
           style={{ boxShadow: panelShadow }}
           textareaClassName="placeholder:text-zinc-400!"
           leftSlot={
@@ -1051,34 +1804,22 @@ function App() {
               <span className="ml-1 flex h-4 items-center rounded-[5px] bg-sky-950 px-1 text-[9px] leading-3 text-sky-200/80 ring-1 ring-sky-500/20">
                 Snap windows
               </span>
-            ) : (
-              contentQuery !== null ? (
-                <span className="ml-1 flex h-4 items-center rounded-[5px] bg-emerald-950 px-1 text-[9px] leading-3 text-emerald-200/80 ring-1 ring-emerald-500/20">
-                  Inside files
-                </span>
-              ) : aiQuery !== null ? (
-                <span className="ml-1 flex h-4 items-center rounded-[5px] bg-violet-950 px-1 text-[9px] leading-3 text-violet-200/80 ring-1 ring-violet-500/20">
-                  Ask {aiProvider ? aiProvider.short : "AI"}
-                </span>
-              ) : (
-                // One pill per shortcut, each in its search's colour: red for
-                // the web, green for inside files.
-                <span className="ml-1 flex items-center gap-2">
-                  <span className="flex h-4 items-center gap-0.5 rounded-[5px] bg-[#2a0b0b] px-1 text-[9px] leading-3 text-red-200/80 ring-1 ring-red-500/20">
-                    <span className="font-semibold text-red-300">{trigger}</span>
-                    to search the web
-                  </span>
-                  <span className="flex h-4 items-center gap-0.5 rounded-[5px] bg-emerald-950 px-1 text-[9px] leading-3 text-emerald-200/80 ring-1 ring-emerald-500/20">
-                    <span className="font-semibold text-emerald-300">{contentTrigger}</span>
-                    inside files
-                  </span>
-                  <span className="flex h-4 items-center gap-0.5 rounded-[5px] bg-violet-950 px-1 text-[9px] leading-3 text-violet-200/80 ring-1 ring-violet-500/20">
-                    <span className="font-semibold text-violet-300">{aiTrigger}</span>
-                    ask AI
-                  </span>
-                </span>
-              )
-            )
+            ) : canAttach && mode === "ai" ? (
+              <button
+                type="button"
+                onClick={attachFiles}
+                disabled={attached.length >= ATTACHABLE.max}
+                title={
+                  attached.length >= ATTACHABLE.max ? `Up to ${ATTACHABLE.max} files` : "Attach a PDF, an image or a text file, or paste one with Ctrl+V"
+                }
+                // Concentric with the bar: its radius less the 5px between them.
+                style={{ borderRadius: nestedRadius(shape.containerRadius, BAR_INSET) }}
+                className="flex items-center gap-1 bg-white/8 pr-2.5 pl-2 text-zinc-200 ring-1 ring-white/10 hover:bg-white/14 hover:text-white disabled:opacity-40 disabled:hover:bg-white/8"
+              >
+                <PlusIcon size={12} />
+                Attach file
+              </button>
+            ) : undefined
           }
           rightSlot={
             <Button
@@ -1097,10 +1838,12 @@ function App() {
         />
 
         {snapMode && (
-          <div className="mt-2 origin-top overflow-hidden rounded-xl bg-black text-white" style={{ boxShadow: panelShadow }}>
+          <div className="mt-2 origin-top overflow-hidden rounded-xl bg-black/(--bar-alpha) text-white" style={{ boxShadow: panelShadow }}>
             <WindowList snap={snap} maxHeight={resultsMaxHeight(screenHeight)} />
           </div>
         )}
+
+        {!snapMode && <ModePills mode={mode} onSelect={switchMode} />}
 
         {!snapMode && showResults && groups.length > 1 && (
           <TypeFilter
@@ -1120,10 +1863,47 @@ function App() {
           <div
             // Rises in when it first appears (results, the web search row or
             // the indexing panel); transform only, so the window resizes once.
-            className="mt-2 origin-top overflow-hidden rounded-xl bg-black text-white motion-safe:animate-rise-in"
+            // mt-[7px]: 8px from the pills' ring, as from the bar (mode-pills.tsx).
+            className="mt-[7px] origin-top overflow-hidden rounded-xl bg-black/(--bar-alpha) text-white motion-safe:animate-rise-in"
             style={{ boxShadow: panelShadow }}
           >
-            {urlQuery !== null ? (
+            {clipMode ? (
+              !clipboardOn ? (
+                <div className="flex items-center gap-3 p-3">
+                  <p className="min-w-0 flex-1 text-[12px] leading-4 text-zinc-400">
+                    Clipboard history is off. Turn it on to find what you copy here, kept encrypted on this PC.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={turnOnClipboard}
+                    className="shrink-0 rounded-md bg-white px-2.5 py-1 text-[11px] leading-4 font-medium text-black hover:bg-white/90"
+                  >
+                    Turn on
+                  </button>
+                </div>
+              ) : clips.length ? (
+                <ClipboardList
+                  clips={clips}
+                  activeIndex={clipActive}
+                  onActiveIndexChange={setClipActive}
+                  onPick={pickClip}
+                  onAction={runClipAction}
+                  editingId={clipEditing}
+                  onKeywordsSubmit={submitClipKeywords}
+                  onKeywordsCancel={cancelClipKeywords}
+                  rowError={clipError}
+                  onNearEnd={() => loadMoreClips()}
+                  // Less the row of keys under the list.
+                  maxHeight={resultsMaxHeight(screenHeight) - 30}
+                />
+              ) : (
+                <p role="status" className="p-3 text-[12px] leading-4 text-zinc-400">
+                  {clipsFor?.trim()
+                    ? `Nothing you copied matches “${clipsFor.trim()}”.`
+                    : "Nothing copied yet. Copy some text or files and it shows up here, kept encrypted on this PC."}
+                </p>
+              )
+            ) : urlQuery !== null ? (
               <div className="flex items-center gap-2 pr-2">
                 <button
                   type="button"
@@ -1133,35 +1913,98 @@ function App() {
                   <ArrowSquareOutIcon size={ROW_ICON_SIZE} className="shrink-0" />
                   <span className="truncate">Open {webQuery ?? query.trim()}</span>
                 </button>
-                {browserMenu}
+                {webMenu(false)}
               </div>
             ) : aiQuery !== null ? (
               <>
-                <button
-                  type="button"
-                  onClick={submitQuestion}
-                  className="flex w-full min-w-0 items-center gap-2 p-3 text-left text-[12px] leading-4"
-                >
-                  {aiProvider ? (
+                <div className="flex min-w-0 items-center">
+                  <button
+                    type="button"
+                    onClick={submitQuestion}
+                    className={cn(
+                      "flex w-full min-w-0 flex-1 items-center gap-2 p-3 text-left text-[12px] leading-4",
+                      // An answer follows straight on, 14px under the question as the
+                      // panel's other gaps are (streamed-reply.tsx), not across a divider.
+                      aiShown && aiShown.phase !== "error" && "pb-2"
+                    )}
+                  >
+                    {aiProvider ? (
+                      <>
+                        <AiBadge provider={aiProvider} />
+                        <span className="truncate">
+                          {aiQuery ? `Ask ${aiProvider.short}` : `Type a question to ask ${aiProvider.short}`}
+                        </span>                      </>
+                    ) : (
+                      <span className="truncate text-zinc-400">Choose an AI to ask in Settings → API keys</span>
+                    )}
+                  </button>
+                  {/* OpenAI asks apps that use the plan to say so near where the question is typed,
+                      with a way to manage its usage. */}
+                  {aiProvider?.id === "chatgpt" && (
                     <>
-                      <AiBadge provider={aiProvider} />
-                      <span className="truncate">
-                        {aiQuery ? `Ask ${aiProvider.short} “${aiQuery}”` : `Type a question to ask ${aiProvider.short}`}
+                      <span className="shrink-0 pr-2 text-[11px] leading-4 whitespace-nowrap text-emerald-400">
+                        Using ChatGPT plan
                       </span>
-                      {aiQuery && !aiShown && <span className={cn(shortcutPill, "ml-auto shrink-0")}>Enter</span>}
+                      <button
+                        type="button"
+                        onClick={() => openUrl(CHATGPT_USAGE_URL)}
+                        className="shrink-0 pr-3 text-[11px] leading-4 text-zinc-300 hover:text-white"
+                      >
+                        Manage usage
+                      </button>
                     </>
-                  ) : (
-                    <span className="truncate text-zinc-400">Choose an AI to ask in Settings → API keys</span>
                   )}
-                </button>
+                </div>
+                {canAttach && attachNote && (
+                  <p role="status" className="px-3 pb-2 text-[11px] leading-4 text-amber-300/90">
+                    {attachNote}
+                  </p>
+                )}
+                {canAttach && attached.length > 0 && (
+                  <ul aria-label="Attached files" className="flex flex-wrap gap-1.5 px-3 pb-2">
+                    {attached.map((path) => (
+                      <li
+                        key={path}
+                        title={path}
+                        className="flex h-5 max-w-48 items-center gap-1 rounded-md bg-white/8 pr-0.5 pl-1 text-[11px] leading-4 text-zinc-200"
+                      >
+                        <AttachedIcon name={fileNameOf(path)} />
+                        <span className="truncate">{fileNameOf(path)}</span>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${fileNameOf(path)}`}
+                          onClick={() => {
+                            setAttached((files) => files.filter((f) => f !== path));
+                            setAttachNote(null);
+                            focusSearchBox();
+                          }}
+                          className="flex size-4 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-white/10 hover:text-white"
+                        >
+                          <XNavIcon size={9} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {aiShown && (
-                  <div className="border-t border-white/[0.06]">
+                  <div className={cn(aiShown.phase === "error" && "border-t border-white/[0.06]")}>
                     {aiShown.phase === "error" ? (
-                      <p role="alert" className="p-3 text-[12px] leading-4 text-zinc-400">
-                        {aiShown.message} <span className="text-zinc-500">
-                          <span className={shortcutPill}>Enter</span> asks again.
-                        </span>
-                      </p>
+                      <div className="flex items-start gap-3 p-3">
+                        <p role="alert" className="min-w-0 flex-1 text-[12px] leading-4 text-zinc-400">
+                          {aiShown.message} <span className="text-zinc-500">
+                            <span className={shortcutPill}>Enter</span> asks again.
+                          </span>
+                        </p>
+                        {aiProvider?.id === "chatgpt" && (
+                          <button
+                            type="button"
+                            onClick={() => openUrl(CHATGPT_USAGE_URL)}
+                            className="shrink-0 rounded-md bg-white px-2.5 py-1 text-[11px] leading-4 font-medium text-black hover:bg-white/90"
+                          >
+                            Manage usage
+                          </button>
+                        )}
+                      </div>
                     ) : (
                       <StreamedReply
                         key={aiShown.id}
@@ -1178,7 +2021,7 @@ function App() {
                         // Less the question row and the actions under the answer.
                         maxHeight={resultsMaxHeight(screenHeight) - WEB_ROW_HEIGHT - 36}
                         footnote={aiProvider && (aiModel || aiProvider.model || aiProvider.name)}
-                        onRegenerate={() => askQuestion(aiShown.question)}
+                        onRegenerate={() => askQuestion(aiShown.question, aiShown.files)}
                         onOpenSource={(src) => openUrl(src.url)}
                       />
                     )}
@@ -1192,32 +2035,33 @@ function App() {
                     type="button"
                     onClick={() => {
                       if (!webQuery) return;
-                      remember(query);
+                      remember(webQuery, true);
                       if (provider) searchProvider(webQuery);
                       else searchWeb(settings.web, webQuery, browser.id);
                     }}
                     className="flex min-w-0 flex-1 items-center gap-2 p-3 pr-0 text-left text-[12px] leading-4"
                   >
-                    {webQuery && provider ? (
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="shrink-0">Search</span>
-                        <span className="grid size-4 shrink-0 place-items-center rounded-[4px] bg-white">
-                          <img src={provider.logo} alt="" className="size-3 object-contain" draggable={false} />
-                        </span>
+                    {provider ? (
+                      <span className="flex min-w-0 items-center gap-2">
+                        <LogoTile src={provider.logo} />
                         <span className="truncate">
-                          {provider.name} for {webQuery}
+                          {webQuery ? `Search on ${provider.name}` : `Type something to search on ${provider.name}`}
                         </span>
                       </span>
                     ) : (
                       <>
-                        <GlobalSearchIcon size={ROW_ICON_SIZE} className="shrink-0" />
+                        {settings.web.engine === "custom" || !ENGINE_LOGOS[settings.web.engine] ? (
+                          <GlobalSearchIcon size={ROW_ICON_SIZE} className="shrink-0" />
+                        ) : (
+                          <LogoTile src={ENGINE_LOGOS[settings.web.engine].src} />
+                        )}
                         <span className="truncate">
                           {webSearchLabel(settings.web, webQuery)}
                         </span>
                       </>
                     )}
                   </button>
-                  {browserMenu}
+                  {webMenu(true)}
                 </div>
                 {showRecentWeb && (
                   <RecentSearches
@@ -1257,15 +2101,37 @@ function App() {
                   </div>
                 )}
               </>
-            ) : showResults ? (
-              <SearchResults
-                results={visible}
-                activeIndex={activeIndex}
-                onActiveIndexChange={setActiveIndex}
-                // A click is like Enter, Ctrl+click like Ctrl+Enter.
-                onOpen={(r, ctrl) => openResult(r, ctrl !== enterReveals)}
-                maxHeight={resultsMaxHeight(screenHeight)}
-              />
+            ) : showResults || showFallbacks ? (
+              <>
+                {showResults && (
+                  <SearchResults
+                    results={visible}
+                    // On a fallback row, no file row is highlighted.
+                    activeIndex={activeIndex !== null && activeIndex < visible.length ? activeIndex : null}
+                    onActiveIndexChange={setActiveIndex}
+                    // A click is like Enter, Ctrl+click like Ctrl+Enter.
+                    onOpen={(r, ctrl) => openResult(r, ctrl !== enterReveals)}
+                    actionIndex={rowAction}
+                    onAction={runRowAction}
+                    renamingId={renamingId}
+                    onRenameSubmit={submitRename}
+                    onRenameCancel={cancelRename}
+                    onRenameLeave={leaveRename}
+                    rowError={rowError}
+                    maxHeight={resultsMaxHeight(screenHeight)}
+                  />
+                )}
+                {showFallbacks && (
+                  <FallbackRows
+                    text={fallbackText}
+                    askLabel={aiProvider ? `Ask ${aiProvider.short}` : "Ask AI"}
+                    active={fallbackActive}
+                    onActiveChange={(i) => setActiveIndex(i === null ? null : visible.length + i)}
+                    onPick={runFallback}
+                    bordered={showResults}
+                  />
+                )}
+              </>
             ) : showContentNotice ? (
               <ContentNotice query={contentQuery ?? ""} state={contentShown} />
             ) : showRecentFiles ? (
@@ -1283,7 +2149,7 @@ function App() {
         )}
         {/* The menu opens below the bar, outside the frame; the window only
             covers the frame, so make room for it while it's open. */}
-        {browserMenuOpen && (webQuery !== null || urlQuery !== null) && <div style={{ height: browsers.length * BROWSER_ITEM_HEIGHT }} />}
+        {browserMenuOpen && (webQuery !== null || urlQuery !== null) && <div style={{ height: menuHeight }} />}
       </div>
     </div>
   );
@@ -1318,7 +2184,7 @@ function ContentNotice({ query, state }: { query: string; state: ContentState["k
 }
 
 /** Recent searches in a panel of their own: file searches under the empty
- *  box, web searches under the web-search row while only "/" is typed.
+ *  box, web searches under the web-search row while nothing is typed in Web.
  *  Picking one runs it again. */
 function RecentSearches({
   label,

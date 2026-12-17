@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 //! Previews of Word documents (.docx) for when Windows has no thumbnail of
 //! them, as without Office: the page picture Word saved in the file if there
 //! is one, else the document's opening paragraphs, which the preview draws as

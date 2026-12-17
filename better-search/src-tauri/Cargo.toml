@@ -3,6 +3,8 @@ name = "better-search"
 version = "0.7.0"
 description = "Fast file search for Windows"
 authors = ["Atharv Remeshan"]
+license = "GPL-3.0-only"
+repository = "https://github.com/atharv-rem/better-search"
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -24,14 +26,20 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Already pulled in by Tauri; "time" for the delayed memory trim on hide,
 # "sync" for handing the backend's replies to the requests waiting on them.
-tokio = { version = "1", features = ["time", "sync"] }
+# "net" and "io-util" for the loopback callback of Sign in with ChatGPT (chatgpt.rs).
+tokio = { version = "1", features = ["time", "sync", "net", "io-util"] }
 tauri-plugin-log = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
 # Web search through the user's own API keys; already pulled in by the updater.
-reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls-no-provider"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "form", "rustls-no-provider"] }
 # ring for reqwest's TLS, as the updater does, rather than building aws-lc.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# Sign in with ChatGPT (chatgpt.rs): PKCE's SHA-256, random state and nonce,
+# and checking the ID token's RS256 signature. Already pulled in by rustls.
+ring = "0.17"
+# Builds the sign-in address and reads its callback; already pulled in by reqwest.
+url = "2"
 # Shell icons, previews and web results' favicons as data URLs.
 base64 = "0.23"
 # Reads .docx files (zips) for their preview; already pulled in by the updater.
@@ -86,9 +94,21 @@ windows = { version = "0.62", features = [
     "Storage_Streams",
     # Search providers' API keys, kept in Credential Manager.
     "Win32_Security_Credentials",
+    # The ChatGPT sign-in's tokens, encrypted for this Windows user (DPAPI):
+    # too long for a Credential Manager entry.
+    "Win32_Security_Cryptography",
+    # An index moved to another drive's root is kept private to this
+    # Windows user (storage.rs), not open to every account as the root is.
+    "Win32_Security_Authorization",
     "Win32_System_Com",
+    # Ctrl+V of files copied in Explorer, attached to a question (attachments.rs).
+    "Win32_System_DataExchange",
     # Sidecars end with the app, even when it's killed (tie_to_app).
     "Win32_System_JobObjects",
+    # The clipboard history (clipboard.rs): reading and writing the
+    # clipboard's memory blocks, and the module its listener window belongs to.
+    "Win32_System_Memory",
+    "Win32_System_LibraryLoader",
     # The app's own processes, for the memory readout and the trim on hide.
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_ProcessStatus",
@@ -98,6 +118,8 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Dwm",
     "Win32_Storage_FileSystem",
     "Win32_UI_Shell",
+    # Whether the mouse button is down, while a file may be dragged in.
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
 # Encodes shell icons; already pulled in by Tauri.

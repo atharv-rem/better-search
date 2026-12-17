@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 //! Web search in the search window, through the user's own API key for a
 //! search provider (bring your own key). Users without one keep opening
 //! searches in a browser. The keys live in Windows Credential Manager, not in
@@ -61,10 +64,19 @@ fn status(provider: &'static str) -> KeyStatus {
     KeyStatus { provider, hint }
 }
 
+/// Makes ring rustls's process-wide crypto provider, for this module's clients
+/// and ai's. rustls 0.23.48 deprecated ring's provider as it has no
+/// post-quantum key exchange, but aws-lc-rs, the one that has it, needs cmake
+/// and NASM to build, and the updater already uses ring. A no-op once set.
+pub(crate) fn install_tls_provider() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        install_tls_provider();
         reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
             // Nor through a redirect (see `is_local`).
@@ -130,24 +142,36 @@ fn is_local_ip(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(ip) => is_local_v4(ip),
         std::net::IpAddr::V6(ip) => {
-            let first = ip.segments()[0];
+            let s = ip.segments();
+            let first = s[0];
+            // NAT64 (64:ff9b::/96) reaches the IPv4 address in its last 32 bits.
+            let nat64 = (s[0], s[1], s[2], s[3], s[4], s[5]) == (0x64, 0xff9b, 0, 0, 0, 0);
+            let embedded = std::net::Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
             ip.is_loopback()
                 || ip.is_unspecified()
+                || ip.is_multicast()
                 || (first & 0xfe00) == 0xfc00 // unique local
                 || (first & 0xffc0) == 0xfe80 // link-local
-                || ip.to_ipv4_mapped().is_some_and(is_local_v4)
+                || (first & 0xffc0) == 0xfec0 // site-local (deprecated, still routed by some)
+                // ::ffff:a.b.c.d, and the old ::a.b.c.d.
+                || ip.to_ipv4().is_some_and(is_local_v4)
+                || (nat64 && is_local_v4(embedded))
         }
     }
 }
 
 fn is_local_v4(ip: std::net::Ipv4Addr) -> bool {
-    let [a, b, ..] = ip.octets();
+    let [a, b, c, _] = ip.octets();
     ip.is_loopback()
         || ip.is_private()
         || ip.is_link_local()
-        || ip.is_unspecified()
         || ip.is_broadcast()
+        || ip.is_multicast()
+        || a == 0 // "this network", 0.0.0.0 included
+        || a >= 240 // reserved
         || (a == 100 && (64..128).contains(&b)) // carrier-grade NAT
+        || (a == 192 && b == 0 && c == 0) // IETF protocol assignments
+        || (a == 198 && (b == 18 || b == 19)) // benchmarking
 }
 
 /// For requests that carry an API key. It never follows a redirect: reqwest
@@ -156,7 +180,7 @@ fn is_local_v4(ip: std::net::Ipv4Addr) -> bool {
 fn api_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        install_tls_provider();
         reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())
@@ -679,12 +703,22 @@ mod tests {
             "http://[::1]/",
             "http://[fd00::1]/",
             "http://[::ffff:192.168.0.1]/",
+            "http://[::127.0.0.1]/",
+            "http://[64:ff9b::7f00:1]/",
+            "http://[64:ff9b::a9fe:a9fe]/",
+            "http://[fec0::1]/",
+            "http://[ff02::1]/",
+            "http://0.0.0.0/",
+            "http://0.1.2.3/",
+            "http://224.0.0.1/",
+            "http://240.0.0.1/",
+            "http://198.18.0.1/",
             "http://router/",
             "http://nas.local/",
         ] {
             assert!(local(url), "{url}");
         }
-        for url in ["https://example.com/", "https://8.8.8.8/", "https://[2606:4700::1111]/"] {
+        for url in ["https://example.com/", "https://8.8.8.8/", "https://[2606:4700::1111]/", "https://[64:ff9b::808:808]/"] {
             assert!(!local(url), "{url}");
         }
     }

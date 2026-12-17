@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 // Package ipc is the JSON-lines protocol between Tauri and the backend:
 // one request per line on stdin, one response or event per line on stdout.
 package ipc
@@ -7,6 +10,7 @@ import (
 	"io"
 	"sync"
 
+	"better-search/backend/internal/clipboard"
 	"better-search/backend/internal/images"
 )
 
@@ -15,6 +19,10 @@ const (
 	TypeSearch  = "search"  // {query, limit}
 	TypeContent = "content" // {query, limit, with_images}: files containing the words, from Windows Search and images.db
 	TypeOpen    = "open"    // {file_id}: user opened a result, bump its ranking
+	// The app renamed or deleted a result itself: the index has it at once,
+	// rather than once the watcher hears of it. No data in the reply.
+	TypeRenamed = "renamed" // {file_id, name}
+	TypeDeleted = "deleted" // {file_id}
 	TypeStatus  = "status"  // index state
 	TypeReindex = "reindex" // rebuild the whole index; shows the UAC prompt
 	TypeTrim    = "trim"    // the app's windows are hidden: free memory until the next request; no reply
@@ -29,6 +37,17 @@ const (
 	TypeImagesAdd    = "images_add"    // {images}: store what was read
 	TypeImagesStatus = "images_status" // what's stored, as data
 	TypeImagesDelete = "images_delete" // delete images.db
+
+	// The clipboard history (clipboard.db), watched by the shell.
+	TypeClipAdd      = "clip_add"      // {clip}: something was copied
+	TypeClipSearch   = "clip_search"   // {query, limit}: matching clips as results, pinned then newest first
+	TypeClipGet      = "clip_get"      // {clip_id}: the whole clip, as data
+	TypeClipPin      = "clip_pin"      // {clip_id, pinned}
+	TypeClipKeywords = "clip_keywords" // {clip_id, keywords}
+	TypeClipDelete   = "clip_delete"   // {clip_id}
+	TypeClipClear    = "clip_clear"    // delete every clip but the pinned ones
+	TypeClipWipe     = "clip_wipe"     // delete clipboard.db, pinned clips too
+	TypeClipStatus   = "clip_status"   // what's kept, as data
 )
 
 // Event types sent without a request.
@@ -45,6 +64,7 @@ const (
 	CodeDiskFull    = "disk_full"         // the index's drive is out of space
 	CodeSuperseded  = "superseded"        // a newer search came in before this one finished
 	CodeNoWinSearch = "no_windows_search" // Windows Search is off, so contents can't be searched
+	CodeNotFound    = "not_found"         // the clip was deleted meanwhile
 )
 
 type Request struct {
@@ -53,11 +73,17 @@ type Request struct {
 	Query  string `json:"query,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
 	FileID int64  `json:"file_id,omitempty"`
+	Name   string `json:"name,omitempty"` // renamed: the new name
 
 	WithImages bool           `json:"with_images,omitempty"` // content: include images' text (image indexing is on)
 	Folders    []string       `json:"folders,omitempty"`     // images_scan, images_check
 	Paths      []string       `json:"paths,omitempty"`       // images_check
 	Images     []images.Image `json:"images,omitempty"`      // images_add
+
+	Clip     *clipboard.Clip `json:"clip,omitempty"`     // clip_add
+	ClipID   int64           `json:"clip_id,omitempty"`  // clip_get, clip_pin, clip_keywords, clip_delete
+	Pinned   bool            `json:"pinned,omitempty"`   // clip_pin
+	Keywords string          `json:"keywords,omitempty"` // clip_keywords
 }
 
 type Status struct {

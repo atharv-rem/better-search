@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 //! Where the search index lives. By default in the app's local data folder
 //! on the Windows drive, the backend's own default (database.DefaultPath).
 //! When that drive is short of space the user can keep it on another one, in
@@ -227,7 +230,13 @@ fn move_to(app: &AppHandle, drive: &str) -> Result<IndexLocation, String> {
             needed >> 20
         ));
     }
-    std::fs::create_dir_all(&to).map_err(|e| format!("Couldn't make {}: {e}", to.display()))?;
+    if folder.is_empty() {
+        std::fs::create_dir_all(&to).map_err(|e| format!("Couldn't make {}: {e}", to.display()))?;
+    } else {
+        // At a drive's root, a new folder would let every account on the PC
+        // read and change the index: made private before anything goes in.
+        private::make(&to)?;
+    }
 
     crate::stop_backend(app);
     crate::stop_watcher(app);
@@ -293,6 +302,203 @@ fn remove_index(dir: &Path) {
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
+    }
+}
+
+/// An index moved by an earlier version sits in a folder that inherited its
+/// drive root's permissions, which let every account on the PC change what's
+/// inside (Authenticated Users: Modify). Called at startup, before the helper
+/// opens it: makes that folder private too.
+pub fn secure_moved_index(app: &AppHandle) {
+    let folder = app.state::<SettingsState>().0.lock().unwrap().index_folder.clone();
+    if folder.is_empty() {
+        return;
+    }
+    let dir = PathBuf::from(&folder);
+    if !dir.exists() {
+        return;
+    }
+    if let Err(e) = private::make(&dir) {
+        log::warn!("Couldn't make the index folder private to this Windows user. Details: {e}");
+    }
+}
+
+/// A folder only this Windows user, administrators and the system can open,
+/// for the index (which lists every file on the PC, other users' included:
+/// the indexer reads the drives' whole file tables).
+#[cfg(windows)]
+mod private {
+    use std::os::windows::fs::MetadataExt;
+    use std::path::Path;
+
+    use windows::core::{HSTRING, PWSTR};
+    use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL, WIN32_ERROR};
+    use windows::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW,
+        SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+    };
+    use windows::Win32::Security::{
+        GetSecurityDescriptorDacl, GetTokenInformation, TokenUser, ACL, DACL_SECURITY_INFORMATION,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+        TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows::Win32::Storage::FileSystem::{CreateDirectoryW, FILE_ATTRIBUTE_REPARSE_POINT};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    /// A security descriptor from LocalAlloc, freed when dropped.
+    struct Descriptor(PSECURITY_DESCRIPTOR);
+
+    impl Drop for Descriptor {
+        fn drop(&mut self) {
+            if !self.0 .0.is_null() {
+                unsafe { LocalFree(Some(HLOCAL(self.0 .0))) };
+            }
+        }
+    }
+
+    /// This process's user, as "S-1-5-21-…".
+    fn user_sid() -> Result<String, String> {
+        // SAFETY: the token is closed on every path; the TOKEN_USER is read
+        // from a buffer the size GetTokenInformation asked for, and the SID
+        // string is freed after it's copied.
+        unsafe {
+            let mut token = HANDLE::default();
+            OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).map_err(|e| e.message())?;
+            let mut len = 0u32;
+            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
+            // u64s, so the TOKEN_USER at its start is aligned.
+            let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+            let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len);
+            let _ = CloseHandle(token);
+            got.map_err(|e| e.message())?;
+            let user = &*(buf.as_ptr() as *const TOKEN_USER);
+            let mut text = PWSTR::null();
+            ConvertSidToStringSidW(user.User.Sid, &mut text).map_err(|e| e.message())?;
+            let sid = text.to_string().map_err(|e| e.to_string());
+            LocalFree(Some(HLOCAL(text.0.cast())));
+            sid
+        }
+    }
+
+    /// Full control for this user, the system and administrators, passed on
+    /// to everything inside; nothing inherited from the drive's root.
+    fn descriptor(user: &str) -> Result<Descriptor, String> {
+        let sddl = HSTRING::from(format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{user})"));
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(&sddl, SDDL_REVISION_1, &mut sd, None) }
+            .map_err(|e| e.message())?;
+        Ok(Descriptor(sd))
+    }
+
+    /// Whether `dir` belongs to this user (or to administrators, for one made
+    /// from an elevated program), not to another account that made it first.
+    fn owned_by(dir: &Path, user: &str) -> Result<bool, String> {
+        let mut owner = PSID::default();
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        let err = unsafe {
+            GetNamedSecurityInfoW(&HSTRING::from(dir), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, Some(&mut owner), None, None, None, &mut sd)
+        };
+        let sd = Descriptor(sd);
+        if err != WIN32_ERROR(0) {
+            return Err(windows::core::Error::from(err.to_hresult()).message());
+        }
+        let mut text = PWSTR::null();
+        unsafe { ConvertSidToStringSidW(owner, &mut text) }.map_err(|e| e.message())?;
+        let sid = unsafe { text.to_string() }.unwrap_or_default();
+        unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
+        drop(sd);
+        Ok(sid == user || sid == "S-1-5-32-544")
+    }
+
+    /// Makes `dir` private to this user: created that way when it's new, its
+    /// permissions replaced (and what's inside with them) when it's there.
+    /// Turns down a link to elsewhere and a folder another account made.
+    pub fn make(dir: &Path) -> Result<(), String> {
+        let user = user_sid()?;
+        let sd = descriptor(&user)?;
+        match std::fs::symlink_metadata(dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let sa = SECURITY_ATTRIBUTES {
+                    nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                    lpSecurityDescriptor: sd.0 .0,
+                    bInheritHandle: false.into(),
+                };
+                return unsafe { CreateDirectoryW(&HSTRING::from(dir), Some(&sa)) }
+                    .map_err(|e| format!("Couldn't make {}: {}", dir.display(), e.message()));
+            }
+            Err(e) => return Err(format!("Couldn't open {}: {e}", dir.display())),
+            Ok(meta) => {
+                if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+                    return Err(format!("{} isn't a plain folder, so the index wasn't put there.", dir.display()));
+                }
+            }
+        }
+        if !owned_by(dir, &user)? {
+            return Err(format!(
+                "{} was made by another Windows account, so the index wasn't put there. Delete or rename it, then try again.",
+                dir.display()
+            ));
+        }
+        let mut present = windows::core::BOOL::default();
+        let mut defaulted = windows::core::BOOL::default();
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        unsafe { GetSecurityDescriptorDacl(sd.0, &mut present, &mut dacl, &mut defaulted) }.map_err(|e| e.message())?;
+        let err = unsafe {
+            SetNamedSecurityInfoW(
+                &HSTRING::from(dir),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                None,
+                None,
+                Some(dacl),
+                None,
+            )
+        };
+        if err != WIN32_ERROR(0) {
+            return Err(format!("Couldn't make {} private: {}", dir.display(), windows::core::Error::from(err.to_hresult()).message()));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn makes_a_private_folder() {
+            let dir = std::env::temp_dir().join(format!("better-search-private-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            make(&dir).unwrap();
+            // Again, on the folder that's there now: its owner is this user.
+            make(&dir).unwrap();
+            let user = user_sid().unwrap();
+            assert!(owned_by(&dir, &user).unwrap());
+            let out = std::process::Command::new("icacls").arg(&dir).output().unwrap();
+            let acl = String::from_utf8_lossy(&out.stdout);
+            // Nothing inherited (no "(I)"), and no one but these three.
+            assert!(!acl.contains("(I)"), "{acl}");
+            assert!(!acl.contains("Authenticated Users") && !acl.contains("BUILTIN\\Users"), "{acl}");
+            std::fs::write(dir.join("index.db"), b"x").unwrap();
+            let out = std::process::Command::new("icacls").arg(dir.join("index.db")).output().unwrap();
+            let acl = String::from_utf8_lossy(&out.stdout);
+            assert!(!acl.contains("Authenticated Users") && !acl.contains("BUILTIN\\Users"), "{acl}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn turns_down_a_file() {
+            let file = std::env::temp_dir().join(format!("better-search-not-a-folder-{}", std::process::id()));
+            std::fs::write(&file, b"x").unwrap();
+            assert!(make(&file).unwrap_err().contains("isn't a plain folder"));
+            std::fs::remove_file(&file).unwrap();
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod private {
+    pub fn make(dir: &std::path::Path) -> Result<(), String> {
+        std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't make {}: {e}", dir.display()))
     }
 }
 

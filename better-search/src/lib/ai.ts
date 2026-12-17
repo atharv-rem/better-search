@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Atharv Remeshan. Part of Better Search: see LICENSE, and NOTICE for the additional terms.
+
 import { useCallback, useEffect, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { KeyStatus } from "@/lib/web-search";
@@ -11,6 +14,8 @@ import deepSeekLogo from "@/assets/logos/deepseek.svg";
 import perplexityLogo from "@/assets/logos/perplexity.svg";
 import ollamaLogo from "@/assets/logos/ollama.svg";
 import lmStudioLogo from "@/assets/logos/lmstudio.svg";
+// OpenAI's approved Sign in with ChatGPT logo, bundled as published.
+import chatGptLogo from "@/assets/logos/chatgpt-white.svg";
 
 // Answers from an AI model with the user's own key, or a model on this
 // machine (ai.rs). As with web search, the keys stay in the shell.
@@ -19,8 +24,24 @@ import lmStudioLogo from "@/assets/logos/lmstudio.svg";
  *  keeps its key in; `model` is what's used until the user picks one (empty:
  *  the first the provider lists). `free`: has a free tier; `local`: runs on
  *  this machine, without a key. `logo` is bundled, never fetched; `mono`: it's
- *  drawn in black only, so it's inverted on a dark tile. */
+ *  drawn in black only, so it's inverted on a dark tile. `signIn`: used
+ *  through Sign in with ChatGPT and the user's plan, not a key (chatgpt.ts).
+ *  `darkTile`: its logo is white, so the search window shows it on black. */
 export const AI_PROVIDERS = [
+  {
+    id: "chatgpt",
+    name: "ChatGPT plan",
+    short: "ChatGPT",
+    keyUrl: "https://chatgpt.com/settings/usage",
+    env: [],
+    model: "",
+    free: false,
+    local: false,
+    signIn: true,
+    logo: chatGptLogo,
+    // White on black, like OpenAI's own black sign-in button.
+    darkTile: true,
+  },
   {
     id: "google",
     name: "Google AI Studio",
@@ -143,7 +164,7 @@ export type AiProviderId = (typeof AI_PROVIDERS)[number]["id"];
 export type AiProvider = (typeof AI_PROVIDERS)[number];
 
 /** The ones with a key to save, for the keys table. */
-export const AI_KEY_PROVIDERS = AI_PROVIDERS.filter((p) => !p.local);
+export const AI_KEY_PROVIDERS = AI_PROVIDERS.filter((p) => !p.local && !("signIn" in p));
 
 export function aiProviderOf(id: string): AiProvider | null {
   return AI_PROVIDERS.find((p) => p.id === id) ?? null;
@@ -156,9 +177,21 @@ export interface AiSource {
   snippet: string;
 }
 
+/** What can be attached to a question for ChatGPT (Sign in with ChatGPT),
+ *  for the file picker. Keep in step with src-tauri/src/attachments.rs. */
+export const ATTACHABLE = {
+  max: 5,
+  extensions: [
+    "pdf", "png", "jpg", "jpeg", "webp", "gif",
+    "txt", "md", "markdown", "csv", "tsv", "json", "jsonl", "log", "xml", "html", "htm", "yaml", "yml", "toml", "ini", "cfg",
+    "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "kt", "c", "h", "cpp", "hpp", "cs", "css", "sql", "sh", "ps1",
+  ],
+};
+
 type AiEvent = { kind: "text"; text: string } | { kind: "sources"; sources: AiSource[] };
 
-/** Asks `provider` (`model` empty: its default), drawing on `sources`.
+/** Asks `provider` (`model` empty: its default), drawing on `sources` and
+ *  the files at `files` (ChatGPT sign-in only).
  *  `onText` gets each piece of the answer as it arrives; `onSources` the pages
  *  a provider searched itself. Resolves once the answer is complete (or
  *  stopped); rejects with a message to show. */
@@ -167,12 +200,13 @@ export function askAi(
   model: string,
   question: string,
   sources: AiSource[],
+  files: string[],
   onText: (text: string) => void,
   onSources: (sources: AiSource[]) => void
 ): Promise<void> {
   const onEvent = new Channel<AiEvent>();
   onEvent.onmessage = (e) => (e.kind === "text" ? onText(e.text) : onSources(e.sources));
-  return invoke<void>("ask_ai", { provider, model, question, sources, onEvent }).catch((err) => {
+  return invoke<void>("ask_ai", { provider, model, question, sources, files, onEvent }).catch((err) => {
     throw new Error(String(err));
   });
 }
@@ -221,5 +255,9 @@ export function useAiKeys() {
 
   const save = useCallback((provider: string, key: string) => change("save_ai_key", { provider, key }), [change]);
   const remove = useCallback((provider: string) => change("remove_ai_key", { provider }), [change]);
-  return { keys, save, remove };
+  /** Takes in a key saved elsewhere (Sign in with OpenRouter). */
+  const saved = useCallback((status: KeyStatus) => {
+    setKeys((ks) => ks && ks.map((k) => (k.provider === status.provider ? status : k)));
+  }, []);
+  return { keys, save, remove, saved };
 }
