@@ -88,6 +88,12 @@ pub async fn delete_result(window: WebviewWindow, path: String) -> Result<(), St
     if std::path::Path::new(&path).parent().is_none() {
         return Err("Can't delete a drive.".into());
     }
+    // SHFileOperation reads * and ? as wildcards and a NUL as the start of
+    // another path, and a relative path against the current folder: one
+    // result's full path only. (No file name has those characters.)
+    if !std::path::Path::new(&path).is_absolute() || path.contains(['*', '?', '\0']) {
+        return Err("Can't delete that.".into());
+    }
     // As an isize: an HWND isn't Send, to cross into the blocking thread.
     let owner = window.hwnd().map(|h| h.0 as isize).unwrap_or_default();
     let result = tauri::async_runtime::spawn_blocking(move || {

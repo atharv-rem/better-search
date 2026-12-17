@@ -1,7 +1,9 @@
 # On every push to main, release-please keeps a "release PR" up to date with
 # the next version number and changelog (worked out from the commit messages).
-# Merging that PR tags the release, and the build job then builds the installer
-# and attaches it, plus latest.json for the in-app updater, to the release.
+# Merging that PR tags the release and creates it as a draft, so nobody sees a
+# release with no installer. The build job then builds the installer, attaches
+# it plus latest.json for the in-app updater, and only then publishes the
+# release. Until then the previous release stays "latest" for the updater.
 name: Release
 
 on:
@@ -66,6 +68,19 @@ jobs:
         shell: pwsh
         run: ./better-search/backend/scripts/build-backend.ps1
 
+      # Drafts can't be looked up by tag, so find the draft's id for tauri-action.
+      - name: Find the draft release
+        id: draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          id=$(gh api "repos/${{ github.repository }}/releases" --paginate \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n1)
+          if [ -z "$id" ]; then echo "No release found for $TAG"; exit 1; fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
       - name: Build installer and upload to the release
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
@@ -76,5 +91,14 @@ jobs:
         with:
           projectPath: better-search
           tagName: ${{ needs.release-please.outputs.tag_name }}
+          releaseId: ${{ steps.draft.outputs.id }}
           # latest.json for the in-app updater is uploaded too: tauri-action's
           # uploadUpdaterJson input is on by default.
+
+      # The installer and latest.json are on the release now: make it public.
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: gh release edit "$TAG" --repo "${{ github.repository }}" --draft=false --latest

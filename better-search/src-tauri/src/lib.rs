@@ -37,6 +37,10 @@ use settings::SettingsState;
 #[derive(Default)]
 struct Backend(Mutex<Option<CommandChild>>);
 
+/// Set while the backend is stopped on purpose (quitting, moving the index),
+/// so a request in the meantime doesn't start it again.
+static BACKEND_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Requests sent with `backend_request` that the backend hasn't answered
 /// yet, by request id. Dropping a sender (the backend stopped) fails its
 /// request.
@@ -59,6 +63,7 @@ fn take_pending(app: &AppHandle, line: &str) -> Option<oneshot::Sender<String>> 
 }
 
 fn start_backend(app: &AppHandle) {
+    BACKEND_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
     let state = app.state::<Backend>();
     let mut current = state.0.lock().unwrap();
     if current.is_some() {
@@ -74,7 +79,7 @@ fn start_backend(app: &AppHandle) {
     let (mut rx, child) = match spawned {
         Ok(v) => v,
         Err(e) => {
-            log::error!("Couldn't start the search backend, so searches won't return files; it's tried again the next time the search window opens. Details: {e}");
+            log::error!("Couldn't start the search backend, so searches won't return files; it's tried again when it's next needed. Details: {e}");
             return;
         }
     };
@@ -109,7 +114,7 @@ fn start_backend(app: &AppHandle) {
                     let mut current = state.0.lock().unwrap();
                     if current.as_ref().map(|c| c.pid()) == Some(pid) {
                         *current = None;
-                        log::error!("The search backend stopped unexpectedly; it's started again the next time the search window opens. Details: {status:?}");
+                        log::error!("The search backend stopped unexpectedly; it's started again when it's next needed. Details: {status:?}");
                         // Nothing in flight will be answered.
                         app.state::<PendingReplies>().0.lock().unwrap().clear();
                     }
@@ -206,6 +211,7 @@ fn trim_backend(app: &AppHandle) {
 }
 
 fn stop_backend(app: &AppHandle) {
+    BACKEND_HELD.store(true, std::sync::atomic::Ordering::SeqCst);
     let child = app.state::<Backend>().0.lock().unwrap().take();
     if let Some(child) = child {
         let _ = child.kill();
@@ -749,6 +755,12 @@ pub(crate) async fn backend_send(app: &AppHandle, id: String, message: String) -
     let (reply, replied) = oneshot::channel();
     // Waiting before the request goes out: the reply can't arrive unclaimed.
     app.state::<PendingReplies>().0.lock().unwrap().insert(id.clone(), reply);
+    // It stopped by itself (it's restarted on the next show otherwise): a
+    // clip or an image batch sent while the window is hidden shouldn't fail
+    // meanwhile. Not when it was stopped on purpose.
+    if !BACKEND_HELD.load(std::sync::atomic::Ordering::SeqCst) {
+        start_backend(app);
+    }
     let sent = match app.state::<Backend>().0.lock().unwrap().as_mut() {
         Some(child) => child.write(format!("{message}\n").as_bytes()).map_err(|e| e.to_string()),
         None => Err("backend is not running".into()),
