@@ -60,15 +60,20 @@ pub async fn listen(preferred: u16, path: &str, what: &str) -> Result<(TcpListen
     Ok((listener, format!("http://127.0.0.1:{port}{path}")))
 }
 
-/// Waits for the browser to come back to `path`; anything else (a favicon, a
-/// stray request) gets a 404. None when `attempts` moved past `attempt`
-/// (cancelled, or a newer sign-in) or after `timeout`.
+/// Waits for the browser to come back to `path` with a callback `accept`
+/// takes (its `state` is this attempt's); anything else (a favicon, a stray
+/// request) gets a 404. A callback `accept` turns down gets an error page and
+/// the wait goes on: any web page open in the browser can send a request to
+/// 127.0.0.1, and one with a made-up code mustn't end the real sign-in. None
+/// when `attempts` moved past `attempt` (cancelled, or a newer sign-in) or
+/// after `timeout`.
 pub async fn wait_for_callback(
     listener: &TcpListener,
     path: &str,
     attempts: &AtomicU64,
     attempt: u64,
     timeout: Duration,
+    accept: impl Fn(&Callback) -> bool,
 ) -> Option<Callback> {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
@@ -85,7 +90,12 @@ pub async fn wait_for_callback(
             continue;
         }
         let params = url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
-        return Some(Callback { params, stream });
+        let callback = Callback { params, stream };
+        if !accept(&callback) {
+            reply(callback.stream, false, "This isn't the sign-in Better Search is waiting for, so it was ignored.").await;
+            continue;
+        }
+        return Some(callback);
     }
 }
 
@@ -152,20 +162,32 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         assert_eq!(uri, format!("http://127.0.0.1:{port}/callback"));
         let browser = tauri::async_runtime::spawn(async move {
-            for target in ["/favicon.ico", "/callback?code=abc&state=s%201"] {
+            let mut pages = Vec::new();
+            // A favicon; then what another web page could send (no state, a
+            // wrong one), which mustn't end the sign-in; then the real one.
+            for target in ["/favicon.ico", "/callback?code=evil", "/callback?code=evil&state=guess", "/callback?code=abc&state=s%201"] {
                 let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
                 s.write_all(format!("GET {target} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).await.unwrap();
                 let mut out = Vec::new();
                 let _ = s.read_to_end(&mut out).await;
+                pages.push(String::from_utf8_lossy(&out).into_owned());
             }
+            pages
         });
-        let callback = wait_for_callback(&listener, "/callback", &attempts, 1, Duration::from_secs(10)).await.unwrap();
+        let callback =
+            wait_for_callback(&listener, "/callback", &attempts, 1, Duration::from_secs(10), |c| c.get("state") == Some("s 1"))
+                .await
+                .unwrap();
         assert_eq!(callback.get("code"), Some("abc"));
         assert_eq!(callback.get("state"), Some("s 1"));
         reply(callback.stream, true, "<done>").await;
-        browser.await.unwrap();
+        let pages = browser.await.unwrap();
+        assert!(pages[0].starts_with("HTTP/1.1 404"));
+        assert!(pages[1].contains("isn't the sign-in"), "{}", pages[1]);
+        assert!(pages[2].contains("isn't the sign-in"));
+        assert!(pages[3].contains("&lt;done&gt;"));
         // A cancelled attempt stops waiting.
         attempts.store(2, Ordering::SeqCst);
-        assert!(wait_for_callback(&listener, "/callback", &attempts, 1, Duration::from_secs(10)).await.is_none());
+        assert!(wait_for_callback(&listener, "/callback", &attempts, 1, Duration::from_secs(10), |_| true).await.is_none());
     }
 }

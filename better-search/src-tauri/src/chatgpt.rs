@@ -567,7 +567,9 @@ pub async fn chatgpt_sign_in(app: AppHandle, account: Option<String>, reconsent:
         .open_url(authorize.as_str(), None::<&str>)
         .map_err(|_| "Couldn't open your browser to sign in.".to_string())?;
 
-    let Some(callback) = loopback::wait_for_callback(&listener, CALLBACK_PATH, &SIGNING_IN, attempt, SIGN_IN_TIMEOUT).await else {
+    // OpenAI sends the state back with every answer, a refusal or an error too.
+    let ours = |c: &loopback::Callback| c.get("state") == Some(state.as_str());
+    let Some(callback) = loopback::wait_for_callback(&listener, CALLBACK_PATH, &SIGNING_IN, attempt, SIGN_IN_TIMEOUT, ours).await else {
         return Err(if SIGNING_IN.load(Ordering::SeqCst) == attempt {
             "The sign-in timed out. Try again.".into()
         } else {

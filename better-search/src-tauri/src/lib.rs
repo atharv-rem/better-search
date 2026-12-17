@@ -1769,6 +1769,7 @@ pub fn run() {
             if first_run || preview {
                 open_onboarding(app.handle());
             }
+            storage::secure_moved_index(app.handle());
             start_watcher(app.handle());
             start_backend(app.handle());
             images::schedule(app.handle());

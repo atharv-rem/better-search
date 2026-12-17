@@ -97,6 +97,9 @@ windows = { version = "0.62", features = [
     # The ChatGPT sign-in's tokens, encrypted for this Windows user (DPAPI):
     # too long for a Credential Manager entry.
     "Win32_Security_Cryptography",
+    # An index moved to another drive's root is kept private to this
+    # Windows user (storage.rs), not open to every account as the root is.
+    "Win32_Security_Authorization",
     "Win32_System_Com",
     # Ctrl+V of files copied in Explorer, attached to a question (attachments.rs).
     "Win32_System_DataExchange",

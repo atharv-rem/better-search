@@ -100,7 +100,13 @@ pub async fn openrouter_sign_in(app: AppHandle) -> Result<KeyStatus, String> {
         .open_url(auth.as_str(), None::<&str>)
         .map_err(|_| "Couldn't open your browser to sign in.".to_string())?;
 
-    let Some(callback) = loopback::wait_for_callback(&listener, CALLBACK_PATH, &SIGNING_IN, attempt, SIGN_IN_TIMEOUT).await else {
+    // This attempt's state, or nothing at all: OpenRouter comes back with
+    // neither a code nor the state when the user declines.
+    let ours = |c: &loopback::Callback| match c.get("state") {
+        Some(s) => s == state,
+        None => c.get("code").is_none(),
+    };
+    let Some(callback) = loopback::wait_for_callback(&listener, CALLBACK_PATH, &SIGNING_IN, attempt, SIGN_IN_TIMEOUT, ours).await else {
         return Err(if SIGNING_IN.load(Ordering::SeqCst) == attempt {
             "The sign-in timed out. Try again.".into()
         } else {

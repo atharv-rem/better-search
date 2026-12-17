@@ -2,6 +2,10 @@ module better-search/backend
 
 go 1.26.0
 
+// The Go that builds the released programs (setup-go reads this): its
+// standard library's security fixes go out with them.
+toolchain go1.26.12
+
 require (
 	github.com/go-ole/go-ole v1.3.0
 	golang.org/x/sys v0.50.0
