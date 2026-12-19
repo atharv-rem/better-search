@@ -20,10 +20,10 @@ to the third-party material listed at the end of this file. Every source
 file they apply to starts with a notice pointing here.
 
 1. Attribution (section 7(b)).
-   Every copy and modified version must keep this NOTICE file and the
-   copyright notices in the source code. A version that shows an About
-   screen, or any other Appropriate Legal Notices, must keep this credit
-   visible there:
+   Every copy and modified version, whether it is given away or sold, must
+   keep this NOTICE file and the copyright notices in the source code. A
+   version that shows an About screen, or any other Appropriate Legal
+   Notices, must keep this credit visible there:
 
        Originally created by Atharv Remeshan
        https://github.com/atharv-rem/better-search
@@ -39,6 +39,14 @@ file they apply to starts with a notice pointing here.
    a modified version cannot be distributed under the Better Search name
    or with its logo, icon or wordmark. Nothing here limits your right to
    say, truthfully, that your version is based on Better Search.
+
+
+A REQUEST (not a license term)
+
+If you show off Better Search or a version of it, for example in a video,
+post, article, portfolio or demo, please credit Atharv Remeshan and link to
+https://github.com/atharv-rem/better-search. This asks a favour and adds no
+condition to the license.
 
 
 THIRD-PARTY MATERIAL

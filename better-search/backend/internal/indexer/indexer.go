@@ -113,6 +113,7 @@ var DefaultExcludedPaths = []string{
 	`Users\*\AppData\Local\Temp`,
 	`Users\*\AppData\Local\SquirrelTemp`,
 	`Users\*\AppData\Roaming\Microsoft\Windows\Recent`, // shortcuts to recently opened files, not the files
+	`Users\*\AppData\Roaming\Microsoft\Office\Recent`,  // Office's own list of the same: one shortcut per file opened, shown as apps
 	`Users\*\AppData\Roaming\zen\Profiles\*\storage`,
 	`Users\*\AppData\Roaming\Mozilla\Firefox\Profiles\*\storage`,
 	`Users\*\AppData\Roaming\*\User\History`, // VS Code-style editors' local history
