@@ -28,7 +28,7 @@ const EXTENSIONS: Record<Exclude<FileGroup, "folders" | "other">, string[]> = {
     "html", "css", "scss", "json", "xml", "yml", "yaml", "toml", "sql", "sh", "ps1", "bat",
   ],
   archives: ["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso"],
-  apps: ["exe", "msi", "lnk", "appx"],
+  apps: ["exe", "msi", "appx"],
 };
 
 const GROUP_BY_EXTENSION = new Map<string, FileGroup>(
@@ -40,10 +40,16 @@ export function extensionOf(name: string) {
   return dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
 }
 
+/** A shortcut is an app only in the Start menu's folders. Elsewhere it's a
+ *  shortcut to something else, a document's in Recent for one. */
+const START_MENU = /\\Start Menu\\/i;
+
 export function groupOf(result: SearchResult): FileGroup {
   if (result.type === "directory") return "folders";
   if (result.type === "app") return "apps";
-  return GROUP_BY_EXTENSION.get(extensionOf(result.name)) ?? "other";
+  const ext = extensionOf(result.name);
+  if (ext === "lnk") return START_MENU.test(result.path) ? "apps" : "other";
+  return GROUP_BY_EXTENSION.get(ext) ?? "other";
 }
 
 export interface GroupCount {
