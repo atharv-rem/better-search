@@ -68,7 +68,9 @@ jobs:
         if: steps.release.outputs.pr && steps.release.outputs.release_created != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR: ${{ fromJSON(steps.release.outputs.pr).number }}
+          # Evaluated even when the step is skipped, so it needs a fallback for
+          # pushes that leave no release PR.
+          PR: ${{ fromJSON(steps.release.outputs.pr || '{}').number }}
         run: gh pr merge "$PR" -R "$GITHUB_REPOSITORY" --merge
 
       # Sees the release PR merged: tags it and creates the draft release.

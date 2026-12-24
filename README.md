@@ -6,7 +6,10 @@
 [![Platform: Windows 10 and 11](https://shieldcn.dev/badge/platform-Windows%2010%20%7C%2011.svg?logo=ri%3AFaWindows&variant=secondary&size=sm)](#install)
 [![Built with Tauri](https://shieldcn.dev/badge/built%20with-Tauri-27272a.svg?logo=tauri&variant=secondary&size=sm)](#architecture)
 
-![OSS Club · Winter ’27](./oss-club-light.svg) [![Sponsored by InstaBox](./sponsored-light.svg)](https://instabox.sh)
+<p>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/oss-club-dark.svg"><img alt="OSS Club · Winter ’27" src="docs/badges/oss-club-light.svg"></picture>
+  <a href="https://instabox.sh"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/sponsored-dark.svg"><img alt="Sponsored by InstaBox" src="docs/badges/sponsored-light.svg"></picture></a>
+</p>
 
 A fast search bar for Windows. Press **Alt+S** anywhere to find files and apps, search inside documents, reach your clipboard history, search the web or ask an AI.
 
