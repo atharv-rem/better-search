@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.3](https://github.com/atharv-rem/better-search/compare/v0.8.2...v0.8.3) (2026-12-19)
+
+
+### Bug Fixes
+
+* updated readme ([8fd8f5f](https://github.com/atharv-rem/better-search/commit/8fd8f5fe27407dc6c7559e6ac196ca2991684674))
+
 ## [0.8.2](https://github.com/atharv-rem/better-search/compare/v0.8.1...v0.8.2) (2026-12-17)
 
 
