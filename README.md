@@ -6,6 +6,8 @@
 [![Platform: Windows 10 and 11](https://shieldcn.dev/badge/platform-Windows%2010%20%7C%2011.svg?logo=ri%3AFaWindows&variant=secondary&size=sm)](#install)
 [![Built with Tauri](https://shieldcn.dev/badge/built%20with-Tauri-27272a.svg?logo=tauri&variant=secondary&size=sm)](#architecture)
 
+![OSS Club · Winter ’27](./oss-club-light.svg) [![Sponsored by InstaBox](./sponsored-light.svg)](https://instabox.sh)
+
 A fast search bar for Windows. Press **Alt+S** anywhere to find files and apps, search inside documents, reach your clipboard history, search the web or ask an AI.
 
 Better Search reads your drives' file list once and keeps it up to date in the background. Searching by name never scans your disk, so results appear while you type.
