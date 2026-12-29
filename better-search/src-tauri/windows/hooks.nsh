@@ -35,10 +35,14 @@
     Delete "$INSTDIR\better-search-helper.exe"
     Delete "$INSTDIR\better-search-watcher.exe"
     Delete "$INSTDIR\better-search-indexer.exe"
+    ; The command line search. Not killed above, as another program could be
+    ; called bs.exe too: a search ends by itself within seconds.
+    Delete "$INSTDIR\bs.exe"
     ${IfNot} ${FileExists} "$INSTDIR\better-search.exe"
     ${AndIfNot} ${FileExists} "$INSTDIR\better-search-helper.exe"
     ${AndIfNot} ${FileExists} "$INSTDIR\better-search-watcher.exe"
     ${AndIfNot} ${FileExists} "$INSTDIR\better-search-indexer.exe"
+    ${AndIfNot} ${FileExists} "$INSTDIR\bs.exe"
       ${ExitDo}
     ${EndIf}
     ${If} $R1 >= 40
@@ -71,7 +75,20 @@
   !insertmacro StopBetterSearchPrograms
 !macroend
 
+; Puts "bs" on the user's PATH. bs.exe edits it, not this script: NSIS cuts
+; strings at 1024 characters, which would lose the end of a long PATH.
+!macro NSIS_HOOK_POSTINSTALL
+  nsExec::Exec '"$INSTDIR\bs.exe" --add-to-path'
+  Pop $R0
+!macroend
+
 !macro NSIS_HOOK_PREUNINSTALL
+  ; While bs.exe is still there to do it.
+  ${If} $UpdateMode <> 1
+  ${AndIf} ${FileExists} "$INSTDIR\bs.exe"
+    nsExec::Exec '"$INSTDIR\bs.exe" --remove-from-path'
+    Pop $R0
+  ${EndIf}
   !insertmacro StopBetterSearchPrograms
 !macroend
 

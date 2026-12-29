@@ -69,7 +69,8 @@
     "externalBin": [
       "binaries/better-search-helper",
       "binaries/better-search-watcher",
-      "binaries/better-search-indexer"
+      "binaries/better-search-indexer",
+      "binaries/bs"
     ]
   }
 }

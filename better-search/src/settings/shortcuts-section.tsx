@@ -12,6 +12,7 @@ import {
   LinkNavIcon,
   MagnifierNavIcon,
   SnapNavIcon,
+  TerminalNavIcon,
 } from "@/lib/nav-icons";
 import type { Settings } from "@/lib/settings";
 import { ActionButton, Group, Keys, keysOf, Row } from "@/settings/controls";
@@ -114,6 +115,16 @@ export function ShortcutsSection({ settings }: { settings: Settings; save: Save 
             </>
           }
           icon={<LinkNavIcon size={18} />}
+        />
+        <Row
+          label="Terminal"
+          description={
+            <>
+              Open a new terminal and type <Example>bs invoice</Example> to find files by name. <Example>bs --help</Example> lists
+              the rest.
+            </>
+          }
+          icon={<TerminalNavIcon size={18} />}
         />
       </Group>
 

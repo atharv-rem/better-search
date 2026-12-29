@@ -9,12 +9,13 @@ $Version = (Get-Content (Join-Path $ProjectRoot "src-tauri\tauri.conf.json") -Ra
 New-Item -ItemType Directory -Force -Path $BinaryDir | Out-Null
 Set-Location $BackendDir
 
-# Three programs from one codebase, so Task Manager tells them apart: it lists
+# Four programs from one codebase, so Task Manager tells them apart: it lists
 # a process by the description built into its file, not by what it's doing.
 $programs = @(
     @{ Cmd = "helper";  Exe = "better-search-helper";  Description = "Better Search: Search helper" },
     @{ Cmd = "watcher"; Exe = "better-search-watcher"; Description = "Better Search: File watcher" },
-    @{ Cmd = "indexer"; Exe = "better-search-indexer"; Description = "Better Search: Indexer" }
+    @{ Cmd = "indexer"; Exe = "better-search-indexer"; Description = "Better Search: Indexer" },
+    @{ Cmd = "bs";      Exe = "bs";                    Description = "Better Search: Command line search"; Console = $true }
 )
 
 foreach ($p in $programs) {
@@ -33,10 +34,12 @@ foreach ($p in $programs) {
     # -s -w: no symbol table or debug info (panics still print stack traces).
     # -H=windowsgui: a windowless program, so Windows doesn't start a console
     #   host (conhost.exe) for it. Its stdin/stdout are still the pipes Tauri
-    #   hands it; run it from a terminal and its logs don't show.
+    #   hands it; run it from a terminal and its logs don't show. Not for bs,
+    #   which is for terminals.
     # -trimpath: no paths from this machine in the binary.
     $out = Join-Path $BinaryDir "$($p.Exe)-x86_64-pc-windows-msvc.exe"
-    go build -trimpath -ldflags "-s -w -H=windowsgui" -o $out $dir
+    $ldflags = if ($p.Console) { "-s -w -X main.version=$Version" } else { "-s -w -H=windowsgui" }
+    go build -trimpath -ldflags $ldflags -o $out $dir
     if ($LASTEXITCODE -ne 0) { throw "go build failed for $($p.Exe)" }
 }
 

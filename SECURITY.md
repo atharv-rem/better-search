@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Only the latest release gets security fixes. Better Search updates itself once a day, so the fix reaches you through the in-app updater, or you can download it from [Releases](https://github.com/atharv-rem/better-search/releases/latest).
+Only the latest release gets security fixes. Better Search checks for updates once a day and shows a dot on the settings button when there is one: install it from the Update page in settings, or download it from [Releases](https://github.com/atharv-rem/better-search/releases/latest).
 
 ## Reporting a vulnerability
 
