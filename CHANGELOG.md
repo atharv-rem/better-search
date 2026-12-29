@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.0](https://github.com/atharv-rem/better-search/compare/v0.8.3...v0.9.0) (2026-12-29)
+
+
+### Features
+
+* added cli ([3716e0b](https://github.com/atharv-rem/better-search/commit/3716e0bc2fc8f514c6df368046f1470edc56cca4))
+
+
+### Bug Fixes
+
+* mention bs in settings ([76a583e](https://github.com/atharv-rem/better-search/commit/76a583e410f18d3dd47dc94132b30c84052a238c))
+
 ## [0.8.3](https://github.com/atharv-rem/better-search/compare/v0.8.2...v0.8.3) (2026-12-19)
 
 
