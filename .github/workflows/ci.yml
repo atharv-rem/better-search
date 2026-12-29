@@ -75,6 +75,7 @@ jobs:
           for p in helper watcher indexer; do
             go build -o "../src-tauri/binaries/better-search-$p-x86_64-pc-windows-msvc.exe" "./cmd/$p"
           done
+          go build -o ../src-tauri/binaries/bs-x86_64-pc-windows-msvc.exe ./cmd/bs
 
       - name: Install npm packages
         working-directory: better-search

@@ -90,6 +90,24 @@ Press **Alt+W** to arrange windows into a layout: halves, two-thirds and a third
 
 ![Snap mode with Notepad and Paint placed, choosing what goes in the third spot](docs/screenshots/snap.png)
 
+### Search from the terminal
+
+The installer adds a `bs` command, for terminals, scripts and AI agents. Open a new terminal after installing.
+
+```powershell
+bs invoice 2024       # find files and folders by name
+bs -c tax notes       # find files by the words inside them
+bs kestrel -d -n 1    # only the best matching folder
+bs invoice --json     # with sizes and dates
+bs status             # the index's age, size and place
+```
+
+It prints full paths, best match first, from the same index as the app. Keep Better Search running so the index stays current. `bs --help` lists every option.
+
+To let an AI agent such as Claude Code use it, add this to its instructions (`CLAUDE.md` or `AGENTS.md`):
+
+> To find a file anywhere on this PC, run `bs <words from its name>`, or `bs -c <words>` to search inside files.
+
 ### Make it yours
 
 - **Your own shortcut** in place of **Alt+S**.
@@ -142,6 +160,7 @@ Better Search is a [Tauri](https://tauri.app) app: a Rust shell with a React int
 
 - **Indexer.** Reads each NTFS drive's Master File Table directly. That's far faster than walking folders, but it needs administrator rights, so it runs as its own short-lived program behind a UAC prompt. It skips caches and build folders (such as `node_modules`, `.git`, browser caches and `WinSxS`), plus any folders you exclude.
 - **Search helper.** Answers searches against the index. It frees its memory whenever the window is hidden.
+- **Command line search (`bs`).** Answers one search from the index and exits. It never changes the index.
 - **File watcher.** Windows tells it about each change (`ReadDirectoryChangesW`), so it uses no CPU between changes. It keeps a bookmark in each drive's NTFS change journal (the USN journal), and moves it forward only once every change before it is in the index. At start-up, or after Windows dropped events in a burst, it reads the journal from the bookmark to find exactly what changed, files edited in place included. Reading the journal needs no administrator rights. If there is no bookmark yet, or the journal has wrapped past it, it falls back to checking folder modification times. It also tells the app about new and changed images, so their text is read right away.
 
 ### How search works

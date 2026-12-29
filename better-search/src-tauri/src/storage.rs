@@ -169,7 +169,7 @@ pub async fn app_footprint(app: AppHandle) -> Result<Footprint, String> {
                     .flatten()
                     .filter(|e| {
                         let name = e.file_name().to_string_lossy().to_lowercase();
-                        (name.starts_with("better-search") && name.ends_with(".exe")) || name == "uninstall.exe"
+                        (name.starts_with("better-search") && name.ends_with(".exe")) || name == "bs.exe" || name == "uninstall.exe"
                     })
                     .filter_map(|e| e.metadata().ok())
                     .map(|m| m.len())

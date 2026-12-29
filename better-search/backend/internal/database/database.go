@@ -6,7 +6,9 @@ package database
 import (
 	"database/sql"
 	_ "embed"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -117,6 +119,68 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+// Why OpenExisting can't use an index.
+var (
+	ErrNoIndex  = errors.New("the search index hasn't been built yet")
+	ErrOldIndex = errors.New("the search index is from an older version")
+	ErrNewIndex = errors.New("the search index is from a newer version")
+)
+
+// OpenExisting opens an index for reading only: it never creates, migrates or
+// changes one, as Open does. For programs that come and go beside the app.
+func OpenExisting(path string) (*DB, error) {
+	// SQLite would make an empty database of a missing file.
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil, ErrNoIndex
+	} else if err != nil {
+		return nil, err
+	}
+	conn, err := sql.Open("sqlite", path+
+		"?_pragma=busy_timeout(10000)"+
+		"&_pragma=query_only(1)"+
+		"&_pragma=mmap_size("+strconv.Itoa(mmapSize)+")"+
+		"&_pragma=cache_size(-"+strconv.Itoa(CacheLimit>>10)+")"+
+		"&_pragma=temp_store(MEMORY)")
+	if err != nil {
+		return nil, err
+	}
+	conn.SetMaxOpenConns(2)
+	db := &DB{sql: conn, stmts: make(map[string]*sql.Stmt)}
+	if err := db.checkUsable(); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func (d *DB) checkUsable() error {
+	var hasMeta bool
+	if err := d.sql.QueryRow(`SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'meta'`).Scan(&hasMeta); err != nil {
+		return fmt.Errorf("read schema: %w", err)
+	}
+	if !hasMeta {
+		return ErrNoIndex
+	}
+	version, err := d.metaInt("schema_version")
+	if err != nil {
+		return err
+	}
+	if version < schemaVersion {
+		return ErrOldIndex
+	}
+	if version > schemaVersion {
+		return ErrNewIndex
+	}
+	indexedAt, err := d.IndexedAt()
+	if err != nil {
+		return err
+	}
+	if indexedAt == 0 {
+		return ErrNoIndex
+	}
+	return nil
 }
 
 func (d *DB) Close() error {

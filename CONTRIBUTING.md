@@ -27,7 +27,7 @@ Then, from the `better-search` folder:
 ```powershell
 npm ci
 
-# Build the Go search helper, file watcher and indexer into src-tauri/binaries.
+# Build the Go search helper, file watcher, indexer and bs command into src-tauri/binaries.
 # Run this again after you change anything under backend/.
 ./backend/scripts/build-backend.ps1
 
@@ -43,7 +43,7 @@ The first index needs administrator rights, so Windows shows a UAC prompt for th
 |---|---|
 | `better-search/src` | The React interface: the search window, settings and first-run setup |
 | `better-search/src-tauri` | The Rust shell: windows, the global shortcut, the tray, and talking to the Go programs |
-| `better-search/backend` | The Go programs: the search helper, the file watcher and the indexer |
+| `better-search/backend` | The Go programs: the search helper, the file watcher, the indexer and the `bs` command |
 | `docs` | Screenshots, diagrams and other material for the README |
 
 The README's [Architecture](README.md#architecture) section explains how the pieces fit together.
